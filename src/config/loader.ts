@@ -148,16 +148,44 @@ function openConfigFile(configPath: string, flags: number, mode?: number, create
     const configDir = path.dirname(configPath);
     const directory = openDirectoryNoFollow(configDir, createParents);
     const filePath = path.join(directory.path, path.basename(configPath));
-    const fileFd = fs.openSync(filePath, flags & ~fs.constants.O_TRUNC, mode);
+    const directoryStats = fs.lstatSync(directory.path);
+    if (directoryStats.isSymbolicLink() || !directoryStats.isDirectory()) {
+      throw new Error(`Config directory changed while opening: ${configPath}`);
+    }
+
+    let expectedFileStats: fs.Stats | undefined;
+    try {
+      expectedFileStats = fs.lstatSync(filePath);
+      if (expectedFileStats.isSymbolicLink() || !expectedFileStats.isFile()) {
+        throw new Error(`Config path changed while opening: ${configPath}`);
+      }
+    } catch (error) {
+      if (!isMissingPathError(error)) throw error;
+    }
+
+    let openFlags = flags & ~fs.constants.O_TRUNC;
+    if (!expectedFileStats && (flags & fs.constants.O_CREAT)) {
+      openFlags |= fs.constants.O_EXCL;
+    }
+    const fileFd = fs.openSync(filePath, openFlags, mode);
     try {
       assertSafeConfigParents(configPath);
       const currentConfigDir = fs.realpathSync.native(configDir);
+      const currentDirectoryStats = fs.lstatSync(directory.path);
       const pathStats = fs.lstatSync(filePath);
       const openedStats = fs.fstatSync(fileFd);
       if (
         currentConfigDir !== directory.path ||
+        currentDirectoryStats.isSymbolicLink() ||
+        !currentDirectoryStats.isDirectory() ||
+        currentDirectoryStats.dev !== directoryStats.dev ||
+        currentDirectoryStats.ino !== directoryStats.ino ||
         pathStats.isSymbolicLink() ||
         !pathStats.isFile() ||
+        (expectedFileStats !== undefined && (
+          pathStats.dev !== expectedFileStats.dev ||
+          pathStats.ino !== expectedFileStats.ino
+        )) ||
         openedStats.dev !== pathStats.dev ||
         openedStats.ino !== pathStats.ino
       ) {
@@ -243,63 +271,20 @@ function readConfigFile(configPath: string): string | undefined {
 }
 
 function writeConfigFile(configPath: string, content: string): void {
-  if (process.platform !== 'win32') {
-    const fd = openConfigFile(
-      configPath,
-      fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC | NO_FOLLOW_FLAG,
-      0o600,
-      false,
-    );
-    try {
+  const fd = openConfigFile(
+    configPath,
+    fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC | NO_FOLLOW_FLAG,
+    0o600,
+    false,
+  );
+  try {
+    if (process.platform !== 'win32') {
       fs.fchmodSync(fd, 0o600);
-      fs.ftruncateSync(fd, 0);
-      fs.writeFileSync(fd, content, 'utf-8');
-    } finally {
-      fs.closeSync(fd);
     }
-    return;
-  }
-
-  const configDir = path.dirname(configPath);
-  const directory = openDirectoryNoFollow(configDir, false);
-  const tempDir = fs.mkdtempSync(path.join(directory.path, '.edisciplinas-config-'));
-  const tempPath = path.join(tempDir, CONFIG_FILE_NAME);
-  let tempFd: number | undefined;
-
-  try {
-    tempFd = fs.openSync(
-      tempPath,
-      fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL,
-      0o600,
-    );
-    const currentConfigDir = fs.realpathSync.native(configDir);
-    const tempPathStats = fs.lstatSync(tempPath);
-    const openedTempStats = fs.fstatSync(tempFd);
-    if (
-      currentConfigDir !== directory.path ||
-      tempPathStats.isSymbolicLink() ||
-      openedTempStats.dev !== tempPathStats.dev ||
-      openedTempStats.ino !== tempPathStats.ino
-    ) {
-      throw new Error(`Config directory changed while opening: ${configPath}`);
-    }
-    fs.writeFileSync(tempFd, content, 'utf-8');
+    fs.ftruncateSync(fd, 0);
+    fs.writeFileSync(fd, content, 'utf-8');
   } finally {
-    if (tempFd !== undefined) fs.closeSync(tempFd);
-  }
-
-  try {
-    if (fs.realpathSync.native(configDir) !== directory.path) {
-      throw new Error(`Config directory changed while saving: ${configPath}`);
-    }
-    fs.renameSync(tempPath, path.join(directory.path, path.basename(configPath)));
-  } finally {
-    try {
-      if (fs.realpathSync.native(configDir) === directory.path) {
-        fs.rmSync(tempDir, { recursive: true, force: true });
-      }
-    } catch {
-    }
+    fs.closeSync(fd);
   }
 }
 

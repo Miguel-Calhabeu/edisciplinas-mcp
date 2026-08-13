@@ -79,6 +79,13 @@ describe('Configuration storage', () => {
     expect(fs.statSync(configPath).mode & 0o777).toBe(0o600);
   });
 
+  it('updates an existing configuration', () => {
+    saveConfig({ token: 'a'.repeat(32) });
+    saveConfig({ token: 'b'.repeat(32) });
+
+    expect(loadConfig().token).toBe('b'.repeat(32));
+  });
+
   it('rejects malformed environment tokens at the config boundary', () => {
     process.env.EDISCIPLINAS_CONFIG = path.join(tempDir, 'missing.json');
     process.env.EDISCIPLINAS_TOKEN = 'too-short';
