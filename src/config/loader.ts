@@ -20,7 +20,7 @@ import { z } from 'zod';
 
 const ConfigSchema = z.object({
   baseUrl: z.string().url().default('https://edisciplinas.usp.br'),
-  token: z.string().min(1, 'Token is required'),
+  token: z.string().regex(/^[a-zA-Z0-9]{32}$/, 'Token must be 32 alphanumeric characters'),
   timeout: z.number().min(1000).max(120000).default(30000),
   rateLimit: z.number().min(100).max(10000).default(1000),
   maxFileDownloadBytes: z.number().min(1024).max(500 * 1024 * 1024).default(50 * 1024 * 1024),
@@ -34,12 +34,44 @@ const NO_FOLLOW_FLAG = process.platform === 'win32'
   ? 0
   : ((fs.constants as { O_NOFOLLOW?: number }).O_NOFOLLOW ?? 0);
 
+function isMissingPathError(error: unknown): boolean {
+  return typeof error === 'object' && error !== null &&
+    (error as NodeJS.ErrnoException).code === 'ENOENT';
+}
+
+function assertSafeConfigParents(configPath: string): void {
+  let current = path.dirname(configPath);
+
+  while (true) {
+    try {
+      const stats = fs.lstatSync(current);
+      if (stats.isSymbolicLink()) {
+        throw new Error(
+          `Config directory is a symlink: ${current}\n` +
+          'For security, use regular directories for the config path.'
+        );
+      }
+      if (!stats.isDirectory()) {
+        throw new Error(`Config parent is not a directory: ${current}`);
+      }
+    } catch (error) {
+      if (!isMissingPathError(error)) {
+        throw error;
+      }
+    }
+
+    const parent = path.dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
+}
+
 function assertSafeConfigPath(configPath: string): void {
   let stats: fs.Stats;
   try {
     stats = fs.lstatSync(configPath);
   } catch (error) {
-    if (error instanceof Error && 'code' in error && (error as NodeJS.ErrnoException).code === 'ENOENT') {
+    if (isMissingPathError(error)) {
       return;
     }
     throw error;
@@ -103,6 +135,7 @@ export function getConfigPath(): string {
 export function loadConfig(): Config {
   // 1. Try explicit config path or default platform path
   const configPath = getConfigPath();
+  assertSafeConfigParents(configPath);
   assertSafeConfigPath(configPath);
 
   if (fs.existsSync(configPath)) {
@@ -151,12 +184,14 @@ export function loadConfig(): Config {
 export function saveConfig(config: Partial<Config>): void {
   const configPath = getConfigPath();
   const configDir = path.dirname(configPath);
+  assertSafeConfigParents(configPath);
   assertSafeConfigPath(configPath);
 
   // Create directory if it doesn't exist
   if (!fs.existsSync(configDir)) {
     fs.mkdirSync(configDir, { recursive: true, mode: 0o700 });
   }
+  assertSafeConfigParents(configPath);
   assertSafeConfigPath(configPath);
 
   // Load existing config if any

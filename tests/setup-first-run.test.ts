@@ -1,10 +1,9 @@
-import { describe, it, expect, beforeEach, afterEach } from '@jest/globals';
+import { describe, it, expect, beforeEach, afterEach, afterAll } from '@jest/globals';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import { spawn } from 'child_process';
 import { fileURLToPath } from 'url';
-import { getConfigPath } from '../src/config/loader.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -19,8 +18,12 @@ const CLI_PATH = path.resolve(__dirname, '..', 'dist', 'cli.js');
 
 function runCli(args: string[], stdin?: string): Promise<{ stdout: string; stderr: string; exitCode: number }> {
   return new Promise((resolve) => {
+    const env = { ...process.env };
+    delete env.EDISCIPLINAS_TOKEN;
+    delete env.EDISCIPLINAS_BASE_URL;
     const child = spawn('node', [CLI_PATH, ...args], {
       stdio: ['pipe', 'pipe', 'pipe'],
+      env,
       timeout: 10000,
     });
 
@@ -49,18 +52,37 @@ function runCli(args: string[], stdin?: string): Promise<{ stdout: string; stder
 
 describe('First-run setup flow (absent config)', () => {
   let tempConfigDir: string;
+  const previousConfigPath = process.env.EDISCIPLINAS_CONFIG;
+  const previousToken = process.env.EDISCIPLINAS_TOKEN;
+  const previousBaseUrl = process.env.EDISCIPLINAS_BASE_URL;
 
   beforeEach(() => {
-    // Remove any existing config to ensure clean first-run state
-    const configPath = getConfigPath();
-    if (fs.existsSync(configPath)) {
-      fs.unlinkSync(configPath);
-    }
     tempConfigDir = fs.mkdtempSync(path.join(os.tmpdir(), 'edisc-test-config-'));
+    process.env.EDISCIPLINAS_CONFIG = path.join(tempConfigDir, 'config.json');
+    delete process.env.EDISCIPLINAS_TOKEN;
+    delete process.env.EDISCIPLINAS_BASE_URL;
   });
 
   afterEach(() => {
     fs.rmSync(tempConfigDir, { recursive: true, force: true });
+  });
+
+  afterAll(() => {
+    if (previousConfigPath === undefined) {
+      delete process.env.EDISCIPLINAS_CONFIG;
+    } else {
+      process.env.EDISCIPLINAS_CONFIG = previousConfigPath;
+    }
+    if (previousToken === undefined) {
+      delete process.env.EDISCIPLINAS_TOKEN;
+    } else {
+      process.env.EDISCIPLINAS_TOKEN = previousToken;
+    }
+    if (previousBaseUrl === undefined) {
+      delete process.env.EDISCIPLINAS_BASE_URL;
+    } else {
+      process.env.EDISCIPLINAS_BASE_URL = previousBaseUrl;
+    }
   });
 
   it('setup command should reach interactive prompts when config does not exist', async () => {
@@ -109,10 +131,10 @@ describe('First-run setup flow (absent config)', () => {
     const fakeConfigDir = path.join(tmpHome, 'Library', 'Application Support', 'edisciplinas');
 
     try {
-      // Feed valid-looking inputs: accept default base URL, provide valid-format token
+      // Feed valid-looking inputs, provide valid-format token
       // The connection test will fail (no real Moodle), but we answer 'y' to save anyway
       const stdin = [
-        '',                           // accept default base URL
+        'http://127.0.0.1:9',
         'test'.repeat(8),              // valid-format token
         '',                           // wait for connection test result
         '',                           // wait for "Save anyway?" prompt
@@ -133,7 +155,7 @@ describe('First-run setup flow (absent config)', () => {
   it('setup output should never contain raw token', async () => {
     const testToken = 'test'.repeat(8);
     const stdin = [
-      '',
+      'http://127.0.0.1:9',
       testToken,
     ].join('\n');
 

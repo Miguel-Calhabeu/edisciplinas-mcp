@@ -49,6 +49,25 @@ jobs:
       - name: Pack dry-run
         run: npm pack --dry-run
 
+      - name: Tarball install smoke
+        shell: bash
+        run: |
+          set -euo pipefail
+          pack_output="$(mktemp)"
+          npm pack --silent >"$pack_output"
+          tarball="$(tail -n 1 "$pack_output")"
+          tarball_path="$PWD/$tarball"
+          smoke_dir="$(mktemp -d)"
+          trap 'rm -rf "$smoke_dir" "$tarball_path" "$pack_output"' EXIT
+          cd "$smoke_dir"
+          env -u EDISCIPLINAS_CONFIG -u EDISCIPLINAS_TOKEN -u EDISCIPLINAS_BASE_URL npm init -y >/dev/null
+          env -u EDISCIPLINAS_CONFIG -u EDISCIPLINAS_TOKEN -u EDISCIPLINAS_BASE_URL npm install --ignore-scripts --no-audit --no-fund "$tarball_path" >/dev/null
+          test -f node_modules/edisciplinas-mcp/dist/cli.js
+          test -e node_modules/.bin/edisciplinas-mcp
+          env -u EDISCIPLINAS_CONFIG -u EDISCIPLINAS_TOKEN -u EDISCIPLINAS_BASE_URL \
+            node node_modules/edisciplinas-mcp/dist/cli.js setup </dev/null 2>cli.stderr || true
+          grep -q 'E-Disciplinas MCP Setup' cli.stderr
+
   secret-scan:
     runs-on: ubuntu-latest
     steps:
