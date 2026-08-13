@@ -297,6 +297,7 @@ async function fetchWithValidatedRedirects(
 ): Promise<Response> {
   const allowedOrigin = new URL(allowedOriginValue);
   let currentUrl = new URL(url);
+  let currentInit: RequestInit = { ...init };
 
   for (let redirectCount = 0; ; redirectCount++) {
     if (!isAllowedOrigin(currentUrl, allowedOrigin)) {
@@ -304,7 +305,7 @@ async function fetchWithValidatedRedirects(
     }
 
     const response = await fetch(currentUrl.toString(), {
-      ...init,
+      ...currentInit,
       redirect: 'manual',
     });
     if (!REDIRECT_STATUSES.has(response.status)) {
@@ -328,6 +329,21 @@ async function fetchWithValidatedRedirects(
     }
     if (!isAllowedOrigin(nextUrl, allowedOrigin)) {
       throw new Error(`Redirect to disallowed host or origin: ${nextUrl.origin}`);
+    }
+
+    const method = (currentInit.method ?? 'GET').toUpperCase();
+    const changesPostToGet = (response.status === 301 || response.status === 302) && method === 'POST';
+    const changesOtherMethodToGet = response.status === 303 && method !== 'GET' && method !== 'HEAD';
+    if (changesPostToGet || changesOtherMethodToGet) {
+      const headers = new Headers(currentInit.headers);
+      headers.delete('content-length');
+      headers.delete('content-type');
+      currentInit = {
+        ...currentInit,
+        method: 'GET',
+        headers,
+        body: undefined,
+      };
     }
     currentUrl = nextUrl;
   }

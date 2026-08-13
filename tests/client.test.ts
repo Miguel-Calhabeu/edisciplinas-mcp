@@ -452,6 +452,37 @@ describe('MoodleClient', () => {
       expect(mockFetch.mock.calls[0][0]).toBe(`${mockBaseUrl}/webservice/rest/server.php`);
     });
 
+    it('should preserve fetch POST redirect semantics', async () => {
+      mockFetch
+        .mockResolvedValueOnce({
+          status: 302,
+          headers: {
+            get: (name: string) => name.toLowerCase() === 'location'
+              ? `${mockBaseUrl}/webservice/rest/server.php`
+              : null,
+          },
+        })
+        .mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({
+            userid: 1,
+            username: 'student',
+            fullname: 'Student',
+            firstname: 'Student',
+            lastname: 'User',
+            lang: 'pt_br',
+            siteurl: mockBaseUrl,
+          }),
+        });
+
+      await client.getSiteInfo();
+
+      expect(mockFetch.mock.calls[1][1]).toEqual(expect.objectContaining({
+        method: 'GET',
+        body: undefined,
+      }));
+    });
+
     it('should redact tokens containing regular expression characters', async () => {
       const specialTokenClient = new MoodleClient({
         baseUrl: mockBaseUrl,

@@ -88,39 +88,22 @@ function assertSafeConfigParents(configPath: string): void {
   }
 }
 
-function resolveConfigDirectory(directoryPath: string): string {
-  let current = path.resolve(directoryPath);
-  const missing: string[] = [];
-
-  while (true) {
-    try {
-      const resolved = fs.realpathSync.native(current);
-      return missing.reduceRight((parent, name) => path.join(parent, name), resolved);
-    } catch (error) {
-      if (!isMissingPathError(error)) throw error;
-      const parent = path.dirname(current);
-      if (parent === current) throw error;
-      missing.push(path.basename(current));
-      current = parent;
-    }
-  }
-}
-
 function openDirectoryNoFollow(directoryPath: string, createMissing: boolean): OpenDirectory {
   assertSafeConfigParents(path.join(directoryPath, CONFIG_FILE_NAME));
-  const canonicalPath = resolveConfigDirectory(directoryPath);
 
   if (process.platform === 'win32') {
     if (createMissing) {
-      fs.mkdirSync(canonicalPath, { recursive: true, mode: 0o700 });
+      fs.mkdirSync(directoryPath, { recursive: true, mode: 0o700 });
+      assertSafeConfigParents(path.join(directoryPath, CONFIG_FILE_NAME));
     }
-    return { path: fs.realpathSync.native(canonicalPath) };
+    return { path: fs.realpathSync.native(directoryPath) };
   }
 
   if (createMissing) {
-    fs.mkdirSync(canonicalPath, { recursive: true, mode: 0o700 });
+    fs.mkdirSync(directoryPath, { recursive: true, mode: 0o700 });
+    assertSafeConfigParents(path.join(directoryPath, CONFIG_FILE_NAME));
   }
-  const resolvedPath = fs.realpathSync.native(canonicalPath);
+  const resolvedPath = fs.realpathSync.native(directoryPath);
 
   const directoryFd = fs.openSync(resolvedPath, fs.constants.O_RDONLY | DIRECTORY_FLAG | NO_FOLLOW_FLAG);
   try {

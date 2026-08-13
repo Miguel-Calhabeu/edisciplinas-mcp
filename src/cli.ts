@@ -29,13 +29,18 @@ function log(msg: string) {
   process.stderr.write(msg + '\n');
 }
 
+function containsTlsCertificateError(value: string): boolean {
+  const normalized = value.replace(/[_-]+/g, ' ');
+  return /certificate|self signed|unable to verify|(?:^|\s)(?:cert|tls|ssl)(?:$|\s)/i.test(normalized);
+}
+
 function hasTlsCertificateError(error: unknown): boolean {
   const visited = new Set<object>();
   let current: unknown = error;
 
   while (current) {
     if (typeof current === 'string') {
-      return /certificate|self-signed|unable to verify|(?:^|[_ -])(?:cert|tls|ssl)(?:$|[_ -])/i.test(current);
+      return containsTlsCertificateError(current);
     }
     if (typeof current !== 'object' || visited.has(current)) {
       return false;
@@ -46,7 +51,7 @@ function hasTlsCertificateError(error: unknown): boolean {
       .filter((value): value is string => typeof value === 'string')
       .join(' ');
 
-    if (/certificate|self-signed|unable to verify|(?:^|[_ -])(?:cert|tls|ssl)(?:$|[_ -])/i.test(details)) {
+    if (containsTlsCertificateError(details)) {
       return true;
     }
     current = candidate.cause;
