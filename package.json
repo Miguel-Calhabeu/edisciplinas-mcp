@@ -5,8 +5,7 @@
   "type": "module",
   "main": "dist/server.js",
   "bin": {
-    "edisciplinas-mcp": "dist/server.js",
-    "edisciplinas-mcp-cli": "dist/cli.js"
+    "edisciplinas-mcp": "dist/cli.js"
   },
   "scripts": {
     "build": "tsc",

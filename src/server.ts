@@ -10,18 +10,19 @@
  * All diagnostic output uses stderr; stdout is reserved for MCP protocol.
  */
 
+import { pathToFileURL } from 'node:url';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { MoodleClient } from './client/moodle-ws.js';
 import { loadConfig, configExists, getConfigPath } from './config/loader.js';
 import { registerTools } from './tools/index.js';
 
-async function main() {
+export async function startServer(): Promise<void> {
   // Check if config exists
   if (!configExists()) {
     process.stderr.write(`Configuration not found at ${getConfigPath()}\n`);
     process.stderr.write('Run setup first:\n');
-    process.stderr.write('  npx edisciplinas-mcp setup\n');
+    process.stderr.write('  npm exec -- edisciplinas-mcp setup\n');
     process.exit(1);
   }
 
@@ -69,6 +70,10 @@ async function main() {
   process.stderr.write('E-Disciplinas MCP server running\n');
 }
 
+async function main() {
+  await startServer();
+}
+
 // Handle errors - all to stderr
 process.on('uncaughtException', (error) => {
   process.stderr.write(`Uncaught exception: ${error}\n`);
@@ -80,8 +85,13 @@ process.on('unhandledRejection', (error) => {
   process.exit(1);
 });
 
-// Run
-main().catch((error) => {
-  process.stderr.write(`Failed to start server: ${error}\n`);
-  process.exit(1);
-});
+// Run only when executed directly (not when imported)
+const isDirectExecution = process.argv[1] &&
+  import.meta.url === pathToFileURL(process.argv[1]).href;
+
+if (isDirectExecution) {
+  main().catch((error) => {
+    process.stderr.write(`Failed to start server: ${error}\n`);
+    process.exit(1);
+  });
+}

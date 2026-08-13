@@ -12,6 +12,7 @@
 import * as readline from 'readline';
 import { saveConfig, configExists, getRedactedConfig, getConfigPath, loadConfig } from './config/loader.js';
 import { MoodleClient } from './client/moodle-ws.js';
+import { startServer } from './server.js';
 
 const rl = readline.createInterface({
   input: process.stdin,
@@ -103,8 +104,8 @@ async function setupCommand() {
     log(JSON.stringify({
       mcpServers: {
         edisciplinas: {
-          command: 'npx',
-          args: ['edisciplinas-mcp'],
+          command: 'npm',
+          args: ['exec', '--', 'edisciplinas-mcp'],
         }
       }
     }, null, 2));
@@ -123,7 +124,7 @@ async function statusCommand() {
   if (!configExists()) {
     log('✗ Configuration not found');
     log(`  Expected at: ${getConfigPath()}`);
-    log('\nRun: npx edisciplinas-mcp setup');
+    log('\nRun: npm exec -- edisciplinas-mcp setup');
     rl.close();
     process.exit(1);
   }
@@ -289,14 +290,8 @@ async function main() {
       await validateCommand();
       break;
     default:
-      log('E-Disciplinas MCP - Moodle Web Services client\n');
-      log('Commands:');
-      log('  setup     Configure connection and token');
-      log('  status    Show configuration and test connection');
-      log('  validate  Run production validation (capability check only)');
-      log('\nMCP Server:');
-      log('  Start with: npx edisciplinas-mcp');
       rl.close();
+      await startServer();
   }
 }
 

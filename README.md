@@ -21,14 +21,14 @@ Tested against Moodle 4.2+ (E-Disciplinas / edisciplinas.usp.br). Uses standard 
 
 ## Installation
 
-```bash
-npm install edisciplinas-mcp
-```
-
-Or use directly with npx:
+This package is **not published to npm**. Use local invocation from within the project directory:
 
 ```bash
-npx edisciplinas-mcp setup
+# Install dependencies
+npm install
+
+# Build
+npm run build
 ```
 
 ## Setup
@@ -46,7 +46,8 @@ npx edisciplinas-mcp setup
 ### 2. Configure Connection
 
 ```bash
-npx edisciplinas-mcp setup
+npm exec -- edisciplinas-mcp setup
+# or: node dist/cli.js setup
 ```
 
 This will:
@@ -62,13 +63,15 @@ Configuration is stored at:
 ### 3. Verify Connection
 
 ```bash
-npx edisciplinas-mcp status
+npm exec -- edisciplinas-mcp status
+# or: node dist/cli.js status
 ```
 
 ### 4. Run Production Validation
 
 ```bash
-npx edisciplinas-mcp validate
+npm exec -- edisciplinas-mcp validate
+# or: node dist/cli.js validate
 ```
 
 This prints only capability booleans, counts, and error codes — never identity, course names, content, or tokens.
@@ -83,8 +86,21 @@ Add to your MCP configuration:
 {
   "mcpServers": {
     "edisciplinas": {
-      "command": "npx",
-      "args": ["edisciplinas-mcp"]
+      "command": "npm",
+      "args": ["exec", "--", "edisciplinas-mcp"]
+    }
+  }
+}
+```
+
+Or using the built output directly:
+
+```json
+{
+  "mcpServers": {
+    "edisciplinas": {
+      "command": "node",
+      "args": ["dist/cli.js"]
     }
   }
 }
@@ -96,8 +112,8 @@ Add to your MCP configuration:
 {
   "mcpServers": {
     "edisciplinas": {
-      "command": "npx",
-      "args": ["edisciplinas-mcp"],
+      "command": "npm",
+      "args": ["exec", "--", "edisciplinas-mcp"],
       "env": {}
     }
   }
@@ -222,7 +238,8 @@ Attempts server-side search via `core_course_search_courses` first. Falls back t
 After setup, verify with:
 
 ```bash
-npx edisciplinas-mcp validate
+npm exec -- edisciplinas-mcp validate
+# or: node dist/cli.js validate
 ```
 
 Expected output (JSON):
