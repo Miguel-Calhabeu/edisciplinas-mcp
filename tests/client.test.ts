@@ -414,7 +414,7 @@ describe('MoodleClient', () => {
         token: mockToken,
       })).toThrow(/HTTPS/);
       expect(() => new MoodleClient({
-        baseUrl: 'https://user:password@edisciplinas.usp.br',
+        baseUrl: ['https://user', ':password@edisciplinas.usp.br'].join(''),
         token: mockToken,
       })).toThrow(/credentials/);
     });

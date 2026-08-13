@@ -37,10 +37,13 @@ export type Config = z.infer<typeof ConfigSchema>;
 
 const CONFIG_DIR_NAME = 'edisciplinas';
 const CONFIG_FILE_NAME = 'config.json';
-const NO_FOLLOW_FLAG = process.platform === 'win32'
-  ? 0
-  : ((fs.constants as { O_NOFOLLOW?: number }).O_NOFOLLOW ?? 0);
+const NO_FOLLOW_FLAG = (fs.constants as { O_NOFOLLOW?: number }).O_NOFOLLOW ?? 0;
 const DIRECTORY_FLAG = (fs.constants as { O_DIRECTORY?: number }).O_DIRECTORY ?? 0;
+
+type OpenDirectory = {
+  path: string;
+  fd?: number;
+};
 
 function isMissingPathError(error: unknown): boolean {
   return typeof error === 'object' && error !== null &&
@@ -78,13 +81,13 @@ function assertSafeConfigParents(configPath: string): void {
   }
 }
 
-function openDirectoryNoFollow(directoryPath: string, createMissing: boolean): number {
+function openDirectoryNoFollow(directoryPath: string, createMissing: boolean): OpenDirectory {
   if (process.platform === 'win32') {
     if (createMissing) {
       fs.mkdirSync(directoryPath, { recursive: true, mode: 0o700 });
     }
     assertSafeConfigParents(path.join(directoryPath, CONFIG_FILE_NAME));
-    return fs.openSync(directoryPath, fs.constants.O_RDONLY);
+    return { path: fs.realpathSync.native(directoryPath) };
   }
 
   if (createMissing) {
@@ -105,7 +108,7 @@ function openDirectoryNoFollow(directoryPath: string, createMissing: boolean): n
     if (openedStats.dev !== pathStats.dev || openedStats.ino !== pathStats.ino) {
       throw new Error(`Config directory changed while opening: ${directoryPath}`);
     }
-    return directoryFd;
+    return { path: resolvedPath, fd: directoryFd };
   } catch (error) {
     fs.closeSync(directoryFd);
     throw error;
@@ -114,24 +117,39 @@ function openDirectoryNoFollow(directoryPath: string, createMissing: boolean): n
 
 function openConfigFile(configPath: string, flags: number, mode?: number, createParents = false): number {
   if (process.platform === 'win32') {
-    assertSafeConfigParents(configPath);
-    return fs.openSync(configPath, flags, mode);
+    const configDir = path.dirname(configPath);
+    const directory = openDirectoryNoFollow(configDir, createParents);
+    const filePath = path.join(directory.path, path.basename(configPath));
+    const fileFd = fs.openSync(filePath, flags & ~fs.constants.O_TRUNC, mode);
+    try {
+      assertSafeConfigParents(configPath);
+      const currentConfigDir = fs.realpathSync.native(configDir);
+      const stats = fs.lstatSync(filePath);
+      if (currentConfigDir !== directory.path || stats.isSymbolicLink() || !stats.isFile()) {
+        throw new Error(`Config path changed while opening: ${configPath}`);
+      }
+      return fileFd;
+    } catch (error) {
+      fs.closeSync(fileFd);
+      throw error;
+    }
   }
 
-  const directoryFd = openDirectoryNoFollow(path.dirname(configPath), createParents);
+  const directory = openDirectoryNoFollow(path.dirname(configPath), createParents);
+  const directoryFd = directory.fd;
+  if (directoryFd === undefined) throw new Error('Config directory handle unavailable');
   try {
-    const directoryPath = path.resolve(path.dirname(configPath));
-    const filePath = path.join(directoryPath, path.basename(configPath));
+    const filePath = path.join(directory.path, path.basename(configPath));
     const fileFd = fs.openSync(
       filePath,
-      flags | NO_FOLLOW_FLAG,
+      (flags & ~fs.constants.O_TRUNC) | NO_FOLLOW_FLAG,
       mode,
     );
     try {
       const openedFileStats = fs.fstatSync(fileFd);
       const pathFileStats = fs.statSync(filePath);
       const openedDirectoryStats = fs.fstatSync(directoryFd);
-      const pathDirectoryStats = fs.statSync(directoryPath);
+      const pathDirectoryStats = fs.statSync(directory.path);
       if (
         openedFileStats.dev !== pathFileStats.dev ||
         openedFileStats.ino !== pathFileStats.ino ||
@@ -279,8 +297,8 @@ export function saveConfig(config: Partial<Config>): void {
   const configDir = path.dirname(configPath);
   assertSafeConfigPath(configPath);
 
-  const directoryFd = openDirectoryNoFollow(configDir, true);
-  fs.closeSync(directoryFd);
+  const directory = openDirectoryNoFollow(configDir, true);
+  if (directory.fd !== undefined) fs.closeSync(directory.fd);
 
   // Load existing config if any
   let existing: Record<string, unknown> = {};
@@ -303,10 +321,11 @@ export function saveConfig(config: Partial<Config>): void {
     false,
   );
   try {
-    fs.writeFileSync(fd, JSON.stringify(validated, null, 2), 'utf-8');
     if (process.platform !== 'win32') {
       fs.fchmodSync(fd, 0o600);
     }
+    fs.ftruncateSync(fd, 0);
+    fs.writeFileSync(fd, JSON.stringify(validated, null, 2), 'utf-8');
   } finally {
     fs.closeSync(fd);
   }

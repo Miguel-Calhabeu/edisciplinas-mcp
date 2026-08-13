@@ -23,7 +23,7 @@ O token do Moodle Web Services é a credencial principal deste projeto. As prote
    - Saída padrão (stdout) — reservada para protocolo MCP
    - Logs de diagnóstico
    - Respostas de ferramentas MCP
-   - Mensagens de erro (redação regex de tokens de 32+ caracteres hexadecimais)
+   - Mensagens de erro (redação de tokens alfanuméricos de 32 caracteres)
 
 3. **Transmissão**: enviado apenas via POST body para `webservice/rest/server.php` (não em query parameters para WS). Para download de arquivos (`pluginfile.php`), o token vai em query parameter — padrão esperado pelo Moodle.
 

@@ -161,7 +161,6 @@ async function setupCommand() {
     saveConfig({ baseUrl, token });
     log(`\n✓ Configuration saved to: ${getConfigPath()}`);
     log('\nYou can now use the MCP server with your preferred client.');
-    log('Example MCP client configuration:');
     log('\nMCP client configuration example:');
     log(JSON.stringify({
       mcpServers: {
