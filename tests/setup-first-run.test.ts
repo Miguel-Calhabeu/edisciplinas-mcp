@@ -50,6 +50,58 @@ function runCli(args: string[], stdin?: string): Promise<{ stdout: string; stder
   });
 }
 
+function runInteractiveCli(
+  args: string[],
+  inputs: string[],
+): Promise<{ stdout: string; stderr: string; exitCode: number }> {
+  return new Promise((resolve) => {
+    const env = { ...process.env };
+    delete env.EDISCIPLINAS_TOKEN;
+    delete env.EDISCIPLINAS_BASE_URL;
+    const child = spawn('node', [CLI_PATH, ...args], {
+      stdio: ['pipe', 'pipe', 'pipe'],
+      env,
+      timeout: 10000,
+    });
+
+    let stdout = '';
+    let stderr = '';
+    let inputIndex = 0;
+    let tokenTimer: ReturnType<typeof setTimeout> | undefined;
+
+    const sendInput = () => {
+      if (inputIndex < inputs.length) {
+        child.stdin.write(`${inputs[inputIndex++]}\n`);
+      }
+    };
+
+    child.stdout.on('data', (data) => { stdout += data.toString(); });
+    child.stderr.on('data', (data) => {
+      stderr += data.toString();
+      if (inputIndex === 0 && stderr.includes('Base URL')) {
+        sendInput();
+        tokenTimer = setTimeout(() => {
+          if (inputIndex === 1) sendInput();
+        }, 50);
+      }
+      if (inputIndex === 2 && stderr.includes('Save configuration anyway')) {
+        sendInput();
+        child.stdin.end();
+      }
+    });
+
+    child.on('close', (code) => {
+      if (tokenTimer) clearTimeout(tokenTimer);
+      resolve({ stdout, stderr, exitCode: code ?? 1 });
+    });
+
+    child.on('error', () => {
+      if (tokenTimer) clearTimeout(tokenTimer);
+      resolve({ stdout, stderr, exitCode: 1 });
+    });
+  });
+}
+
 describe('First-run setup flow (absent config)', () => {
   let tempConfigDir: string;
   const previousConfigPath = process.env.EDISCIPLINAS_CONFIG;
@@ -167,12 +219,17 @@ describe('First-run setup flow (absent config)', () => {
   });
 
   it('setup should accept 32-char alphanumeric tokens', async () => {
-    // Valid alphanumeric token (not just hex) should pass validation.
-    // The old regex /^[a-f0-9]{32}$/i rejected tokens with g-z.
-    const result = await runCli(['setup'], '');
+    const token = 'g'.repeat(32);
+    const result = await runInteractiveCli(['setup'], [
+      'https://127.0.0.1:9',
+      token,
+      'y',
+    ]);
 
-    // Should show the prompt with updated wording
-    expect(result.stderr).toContain('32 alphanumeric characters');
-    expect(result.stderr).not.toContain('32 hex');
+    expect(result.stderr).not.toContain('Invalid token format');
+    expect(result.stderr).toContain('Configuration saved');
+    expect(fs.existsSync(process.env.EDISCIPLINAS_CONFIG as string)).toBe(true);
+    expect(result.stdout).not.toContain(token);
+    expect(result.stderr).not.toContain(token);
   });
 });
