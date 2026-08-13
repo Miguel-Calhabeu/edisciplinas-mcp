@@ -78,6 +78,14 @@ describe('Configuration storage', () => {
     expect(fs.existsSync(path.join(targetDir, 'new'))).toBe(false);
   });
 
+  it('fails closed instead of creating missing explicit config parents', () => {
+    const missingDir = path.join(tempDir, 'missing');
+    process.env.EDISCIPLINAS_CONFIG = path.join(missingDir, 'config.json');
+
+    expect(() => saveConfig({ token: 'b'.repeat(32) })).toThrow(/ENOENT|no such file/i);
+    expect(fs.existsSync(missingDir)).toBe(false);
+  });
+
   it('restores restrictive permissions on an existing Unix config', () => {
     if (process.platform === 'win32') return;
 

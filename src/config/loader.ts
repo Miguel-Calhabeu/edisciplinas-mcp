@@ -301,6 +301,10 @@ export function getConfigPath(): string {
   return path.join(getDefaultConfigDir(), CONFIG_FILE_NAME);
 }
 
+function hasExplicitConfigPath(): boolean {
+  return Boolean(process.env.EDISCIPLINAS_CONFIG);
+}
+
 /**
  * Load configuration from file.
  * Precedence: EDISCIPLINAS_CONFIG → default platform path → EDISCIPLINAS_TOKEN env var.
@@ -362,7 +366,7 @@ export function saveConfig(config: Partial<Config>): void {
   const configDir = path.dirname(configPath);
   assertSafeConfigPath(configPath);
 
-  const directory = openDirectoryNoFollow(configDir, true);
+  const directory = openDirectoryNoFollow(configDir, !hasExplicitConfigPath());
   if (directory.fd !== undefined) fs.closeSync(directory.fd);
 
   // Load existing config if any

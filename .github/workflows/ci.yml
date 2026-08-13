@@ -81,18 +81,18 @@ jobs:
           echo "Scanning for potential secrets in tracked files..."
           FOUND=0
 
-          if git grep -n -I -i -E '(token|secret|password|api[_-]?key|wstoken)[^[:alnum:]]{0,20}[[:alnum:]]{32}([^[:alnum:]]|$)' -- ':!package-lock.json'; then
-            echo "Potential 32-character credential found"
+          if git grep -l -I -i -E '(token|secret|password|api[_-]?key|wstoken)[^[:alnum:]]{0,20}[[:alnum:]]{32}([^[:alnum:]]|$)' -- ':!package-lock.json'; then
+            echo "Potential 32-character credential found in the files above"
             FOUND=1
           fi
 
-          if git grep -n -I -E 'https?://[^[:space:]@]+:[^[:space:]@]+@' -- ':!package-lock.json'; then
-            echo "URL with embedded credentials found"
+          if git grep -l -I -E 'https?://[^[:space:]@]+:[^[:space:]@]+@' -- ':!package-lock.json'; then
+            echo "URL with embedded credentials found in the files above"
             FOUND=1
           fi
 
-          if git grep -n -I -E '(^|[^[:alnum:]_])(password|secret|api[_-]?key)[[:space:]]*[:=][[:space:]]*["'"'][^"'"']{8,}["'"']' -- ':!package-lock.json'; then
-            echo "Potential hardcoded secret assignment found"
+          if git grep -l -I -E '(^|[^[:alnum:]_])(password|secret|api[_-]?key)[[:space:]]*[:=][[:space:]]*["'"'][^"'"']{8,}["'"']' -- ':!package-lock.json'; then
+            echo "Potential hardcoded secret assignment found in the files above"
             FOUND=1
           fi
 
