@@ -339,10 +339,38 @@ export function registerTools(server: McpServer, client: MoodleClient): void {
     },
   }, async ({ courseId, cmid }) => {
       try {
-        // Get module info
-        const moduleInfo = await client.getCourseModule(cmid) as any;
+        // Step 1: Fetch course contents as authoritative source
+        let courseModule: any = null;
+        let courseContentAvailable = false;
+        try {
+          const sections = await client.getCourseContents(courseId);
+          for (const section of sections) {
+            const mod = section.modules?.find(m => m.id === cmid);
+            if (mod) {
+              courseModule = mod;
+              courseContentAvailable = true;
+              break;
+            }
+          }
+        } catch {
+          // Course contents fetch failed; will rely on getCourseModule
+        }
 
-        if (!moduleInfo?.cm) {
+        // Step 2: Fetch dedicated module info (may have richer metadata)
+        let dedicatedModule: any = null;
+        let dedicatedAvailable = false;
+        try {
+          const moduleInfo = await client.getCourseModule(cmid) as any;
+          if (moduleInfo?.cm) {
+            dedicatedModule = moduleInfo.cm;
+            dedicatedAvailable = true;
+          }
+        } catch {
+          // Module info fetch failed; will rely on course contents
+        }
+
+        // If neither source found the module, return error
+        if (!courseModule && !dedicatedModule) {
           return {
             content: [{
               type: 'text' as const,
@@ -356,199 +384,169 @@ export function registerTools(server: McpServer, client: MoodleClient): void {
           };
         }
 
-        const cm = moduleInfo.cm;
+        // Step 3: Build authoritative normalized view
+        // Course contents is authoritative for visibility; dedicated enriches
+        const cm = dedicatedModule || courseModule;
+        const modname = cm.modname || courseModule?.modname || 'unknown';
+        const name = cm.name || courseModule?.name || 'Unknown';
+
+        // Visibility: course contents wins (it reflects actual user access)
+        const userVisible = courseModule
+          ? (courseModule.uservisible !== undefined ? courseModule.uservisible : toBool(courseModule.visible))
+          : (dedicatedModule?.uservisible !== undefined ? dedicatedModule.uservisible : toBool(dedicatedModule?.visible));
+
         const sourceUrl = cm.url && isUrlAllowed(cm.url)
           ? cm.url
-          : `${client.getBaseUrl()}/mod/${cm.modname}/view.php?id=${cmid}`;
+          : `${client.getBaseUrl()}/mod/${modname}/view.php?id=${cmid}`;
 
-        // Determine user-facing visibility: uservisible takes precedence
-        const userVisible = cm.uservisible !== undefined ? cm.uservisible : toBool(cm.visible);
-
-        // Build response based on module type
         const baseInfo: Record<string, unknown> = {
-          type: cm.modname,
-          cmid: cm.id,
-          name: cm.name,
+          type: modname,
+          cmid,
+          name,
           visible: userVisible,
           uservisible: userVisible,
           sourceUrl,
         };
 
-        // Extract content based on type
+        // Step 4: Extract content from authoritative source
         const content: Record<string, unknown> = {};
+        const contentSources: string[] = [];
 
-        if (cm.contents && cm.contents.length > 0) {
-          // Resource with files
-          const files = cm.contents
-            .filter((c: any) => c.type === 'file')
-            .map((f: any) => ({
-              filename: f.filename,
-              filepath: f.filepath,
-              filesize: f.filesize,
-              mimetype: f.mimetype,
-              fileurl: f.fileurl && isUrlAllowed(f.fileurl) ? f.fileurl : null,
-              timemodified: f.timemodified
-                ? new Date(f.timemodified * 1000).toISOString()
-                : null,
-            }));
-
-          if (files.length > 0) {
-            content.files = files;
+        // Extract from course contents (authoritative)
+        if (courseModule) {
+          if (courseModule.description) {
+            content.intro = boundedText(sanitizeHtml(courseModule.description));
+            contentSources.push('course-content:description');
           }
-
-          // Check for embedded content
-          const htmlContent = cm.contents.find((c: any) => c.type === 'content');
-          if (htmlContent?.content) {
-            content.text = boundedText(sanitizeHtml(htmlContent.content));
+          if (courseModule.contents && courseModule.contents.length > 0) {
+            // File metadata
+            const fileEntries = courseModule.contents.filter((c: any) => c.type === 'file' && c.filename);
+            if (fileEntries.length > 0) {
+              content.files = fileEntries.map((f: any) => ({
+                filename: f.filename,
+                filepath: f.filepath,
+                filesize: f.filesize,
+                mimetype: f.mimetype,
+                fileurl: f.fileurl && isUrlAllowed(f.fileurl) ? f.fileurl : null,
+                timemodified: f.timemodified ? new Date(f.timemodified * 1000).toISOString() : null,
+              }));
+              contentSources.push('course-content:files');
+            }
+            // Embedded HTML content
+            const htmlContent = courseModule.contents.find((c: any) => c.type === 'content' && c.content);
+            if (htmlContent?.content) {
+              content.text = boundedText(sanitizeHtml(htmlContent.content));
+              contentSources.push('course-content:embedded');
+            }
           }
         }
 
-        // For page module, get full content
-        if (cm.modname === 'page') {
+        // Step 5: Enrich with dedicated endpoint data
+        let dedicatedEnriched = false;
+
+        if (modname === 'page' && dedicatedAvailable) {
           try {
             const pages = await client.getPagesByCourses([courseId]);
             const page = pages.pages.find(p => p.coursemodule === cmid);
             if (page) {
-              if (page.intro) content.intro = boundedText(sanitizeHtml(page.intro));
-              if (page.content) content.body = boundedText(sanitizeHtml(page.content));
-            } else {
-              // Fallback: locate module in course contents
-              const sections = await client.getCourseContents(courseId);
-              for (const section of sections) {
-                const mod = section.modules?.find(m => m.id === cmid);
-                if (mod) {
-                  if (mod.description) content.intro = boundedText(sanitizeHtml(mod.description));
-                  if (mod.contents && mod.contents.length > 0) {
-                    const htmlContent = mod.contents.find(c => c.type === 'content' && c.content);
-                    if (htmlContent?.content) content.body = boundedText(sanitizeHtml(htmlContent.content));
-                    // Also extract file metadata
-                    const fileEntries = mod.contents.filter(c => c.type === 'file' && c.filename);
-                    if (fileEntries.length > 0 && !content.files) {
-                      content.files = fileEntries.map(f => ({
-                        filename: f.filename,
-                        filepath: f.filepath,
-                        filesize: f.filesize,
-                        mimetype: f.mimetype,
-                        fileurl: f.fileurl && isUrlAllowed(f.fileurl) ? f.fileurl : null,
-                        timemodified: f.timemodified ? new Date(f.timemodified * 1000).toISOString() : null,
-                      }));
-                    }
-                  }
-                  break;
-                }
+              if (page.intro) {
+                content.intro = boundedText(sanitizeHtml(page.intro));
+                dedicatedEnriched = true;
+              }
+              if (page.content) {
+                content.body = boundedText(sanitizeHtml(page.content));
+                dedicatedEnriched = true;
               }
             }
           } catch {
-            // Fall back to module info content
+            // Dedicated endpoint failed; course content already populated
           }
         }
 
-        // For resource module, get file info
-        if (cm.modname === 'resource') {
+        if (modname === 'resource' && dedicatedAvailable) {
           try {
             const resources = await client.getResourcesByCourses([courseId]);
             const resource = resources.resources.find(r => r.coursemodule === cmid);
             if (resource) {
-              if (resource.intro) content.intro = boundedText(sanitizeHtml(resource.intro));
-              if (resource.contentfiles) {
+              if (resource.intro) {
+                content.intro = boundedText(sanitizeHtml(resource.intro));
+                dedicatedEnriched = true;
+              }
+              if (resource.contentfiles && resource.contentfiles.length > 0) {
                 content.files = resource.contentfiles.map(f => ({
                   filename: f.filename,
                   filesize: f.filesize,
                   mimetype: f.mimetype,
                   fileurl: f.fileurl && isUrlAllowed(f.fileurl) ? f.fileurl : null,
                 }));
-              }
-            } else {
-              // Fallback: locate module in course contents
-              const sections = await client.getCourseContents(courseId);
-              for (const section of sections) {
-                const mod = section.modules?.find(m => m.id === cmid);
-                if (mod) {
-                  if (mod.description) content.intro = boundedText(sanitizeHtml(mod.description));
-                  if (mod.contents && mod.contents.length > 0) {
-                    const fileEntries = mod.contents.filter(c => c.type === 'file' && c.filename);
-                    if (fileEntries.length > 0) {
-                      content.files = fileEntries.map(f => ({
-                        filename: f.filename,
-                        filepath: f.filepath,
-                        filesize: f.filesize,
-                        mimetype: f.mimetype,
-                        fileurl: f.fileurl && isUrlAllowed(f.fileurl) ? f.fileurl : null,
-                        timemodified: f.timemodified ? new Date(f.timemodified * 1000).toISOString() : null,
-                      }));
-                    }
-                  }
-                  break;
-                }
+                dedicatedEnriched = true;
               }
             }
           } catch {
-            // Fall back to module info content
+            // Dedicated endpoint failed; course content already populated
           }
         }
 
-        // For label module, get intro content
-        if (cm.modname === 'label') {
+        if (modname === 'label' && dedicatedAvailable) {
           try {
             const labels = await client.getLabelsByCourses([courseId]);
             const label = labels.labels.find(l => l.coursemodule === cmid);
             if (label) {
-              if (label.intro) content.intro = boundedText(sanitizeHtml(label.intro));
-              if (label.introfiles) {
+              if (label.intro) {
+                content.intro = boundedText(sanitizeHtml(label.intro));
+                dedicatedEnriched = true;
+              }
+              if (label.introfiles && label.introfiles.length > 0) {
                 content.files = label.introfiles.map((f: any) => ({
                   filename: f.filename,
                   filesize: f.filesize,
                   mimetype: f.mimetype,
                   fileurl: f.fileurl && isUrlAllowed(f.fileurl) ? f.fileurl : null,
                 }));
-              }
-            } else {
-              // Fallback: locate module in course contents
-              const sections = await client.getCourseContents(courseId);
-              for (const section of sections) {
-                const mod = section.modules?.find(m => m.id === cmid);
-                if (mod) {
-                  if (mod.description) content.intro = boundedText(sanitizeHtml(mod.description));
-                  if (mod.contents && mod.contents.length > 0) {
-                    const htmlContent = mod.contents.find(c => c.type === 'content' && c.content);
-                    if (htmlContent?.content) content.body = boundedText(sanitizeHtml(htmlContent.content));
-                    // Also extract file metadata
-                    const fileEntries = mod.contents.filter(c => c.type === 'file' && c.filename);
-                    if (fileEntries.length > 0 && !content.files) {
-                      content.files = fileEntries.map(f => ({
-                        filename: f.filename,
-                        filepath: f.filepath,
-                        filesize: f.filesize,
-                        mimetype: f.mimetype,
-                        fileurl: f.fileurl && isUrlAllowed(f.fileurl) ? f.fileurl : null,
-                        timemodified: f.timemodified ? new Date(f.timemodified * 1000).toISOString() : null,
-                      }));
-                    }
-                  }
-                  break;
-                }
+                dedicatedEnriched = true;
               }
             }
           } catch {
-            // Fall back to module info content
+            // Dedicated endpoint failed; course content already populated
           }
         }
 
-        // Generic fallback for other module types
-        if (!['page', 'resource', 'label'].includes(cm.modname)) {
-          const fallback = buildModuleContentFallback(cm);
-          if (Object.keys(fallback).length > 0) {
-            content._fallback = fallback;
+        // Step 6: Generic fallback for other module types
+        if (!['page', 'resource', 'label'].includes(modname)) {
+          const fallbackSource = dedicatedModule || courseModule;
+          if (fallbackSource) {
+            const fallback = buildModuleContentFallback(fallbackSource);
+            if (Object.keys(fallback).length > 0) {
+              content._fallback = fallback;
+              contentSources.push('generic-fallback');
+            }
           }
+        }
+
+        // Step 7: Add content availability status
+        const result: Record<string, unknown> = {
+          ...baseInfo,
+          ...content,
+        };
+
+        // Add partial content marker if dedicated enrichment failed
+        if (!dedicatedEnriched && ['page', 'resource', 'label'].includes(modname)) {
+          result.contentAvailability = courseContentAvailable ? 'partial' : 'limited';
+          result.partialContent = true;
+          result.partialReason = dedicatedAvailable
+            ? 'dedicated-endpoint-no-match'
+            : 'dedicated-endpoint-unavailable';
+        }
+
+        // Add content source provenance
+        if (contentSources.length > 0) {
+          result._contentSources = contentSources;
         }
 
         return {
           content: [{
             type: 'text' as const,
-            text: JSON.stringify({
-              ...baseInfo,
-              ...content,
-            }, null, 2)
+            text: JSON.stringify(result, null, 2)
           }],
         };
       } catch (error) {
@@ -556,7 +554,6 @@ export function registerTools(server: McpServer, client: MoodleClient): void {
       }
     }
   );
-
   // Tool: edisciplinas_download_file
   server.registerTool('edisciplinas_download_file', {
     description: 'Download a file from a course resource. Validates URL is from configured Moodle HTTPS origin, streams with size cap, derives safe filename, prevents path traversal. Returns file metadata and local path. Token is never exposed.',
