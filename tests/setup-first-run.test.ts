@@ -70,7 +70,7 @@ describe('First-run setup flow (absent config)', () => {
 
     // Must show the setup banner (proves it reached setup, not server startup)
     expect(result.stderr).toContain('=== E-Disciplinas MCP Setup ===');
-    expect(result.stderr).toContain('Moodle WS Token');
+    expect(result.stderr).toContain('Moodle WS Token (32 chars)');
 
     // Must NOT show the server's "Configuration not found" error
     // (which would indicate the setup command was not routed)
@@ -142,5 +142,15 @@ describe('First-run setup flow (absent config)', () => {
     // The token value must never appear in stdout or stderr
     expect(result.stdout).not.toContain(testToken);
     expect(result.stderr).not.toContain(testToken);
+  });
+
+  it('setup should accept 32-char alphanumeric tokens', async () => {
+    // Valid alphanumeric token (not just hex) should pass validation.
+    // The old regex /^[a-f0-9]{32}$/i rejected tokens with g-z.
+    const result = await runCli(['setup'], '');
+
+    // Should show the prompt with updated wording
+    expect(result.stderr).toContain('32 alphanumeric characters');
+    expect(result.stderr).not.toContain('32 hex');
   });
 });

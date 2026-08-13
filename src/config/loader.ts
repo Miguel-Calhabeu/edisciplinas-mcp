@@ -15,7 +15,6 @@ const ConfigSchema = z.object({
   baseUrl: z.string().url().default('https://edisciplinas.usp.br'),
   token: z.string().min(1, 'Token is required'),
   timeout: z.number().min(1000).max(120000).default(30000),
-  connectTimeout: z.number().min(1000).max(60000).default(10000),
   rateLimit: z.number().min(100).max(10000).default(1000),
   maxFileDownloadBytes: z.number().min(1024).max(500 * 1024 * 1024).default(50 * 1024 * 1024),
 });
@@ -130,7 +129,6 @@ export function getRedactedConfig(): Record<string, unknown> {
       tokenConfigured: true,
       tokenValid: /^[a-f0-9]{32}$/i.test(config.token),
       timeout: config.timeout,
-      connectTimeout: config.connectTimeout,
       rateLimit: config.rateLimit,
       maxFileDownloadBytes: config.maxFileDownloadBytes,
     };

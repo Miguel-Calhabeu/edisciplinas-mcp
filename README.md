@@ -39,7 +39,7 @@ npm run build
 2. Go to: **User Menu → Preferences → User account → Security keys**
    - Or visit: https://edisciplinas.usp.br/user/managetoken.php
 3. Create a token for **"Moodle mobile web service"**
-4. Copy the token (32 hex characters)
+4. Copy the token (32 alphanumeric characters)
 
 **Important**: This server only accepts token-based authentication. Passwords are never accepted.
 

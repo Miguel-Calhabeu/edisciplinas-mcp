@@ -40,7 +40,6 @@ export async function startServer(): Promise<void> {
     baseUrl: config.baseUrl,
     token: config.token,
     timeout: config.timeout,
-    connectTimeout: config.connectTimeout,
     rateLimit: config.rateLimit,
     maxFileDownloadBytes: config.maxFileDownloadBytes,
   });

@@ -40,16 +40,15 @@ async function setupCommand() {
   log('2. Go to: User Menu → Preferences → User account → Security keys');
   log('   OR visit: https://edisciplinas.usp.br/user/managetoken.php');
   log('3. Create a token for "Moodle mobile web service"');
-  log('4. Copy the token (32 hex characters)\n');
+  log('4. Copy the token (32 alphanumeric characters)\n');
 
   log('Alternative: Use the Moodle mobile app to generate a token.\n');
 
-  const baseUrl = await question('Base URL [https://edisciplinas.usp.br]: ') || 'https://edisciplinas.usp.br';
-  const token = await question('Moodle WS Token (32 hex chars): ');
+  const baseUrl = (await question('Base URL [https://edisciplinas.usp.br]: ')).trim() || 'https://edisciplinas.usp.br';
+  const token = (await question('Moodle WS Token (32 chars): ')).trim();
 
-  if (!token || !/^[a-f0-9]{32}$/i.test(token)) {
-    log('\nError: Invalid token format. Expected 32 hex characters.');
-    log('Example: a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4');
+  if (!token || !/^[a-zA-Z0-9]{32}$/.test(token)) {
+    log('\nError: Invalid token format. Expected 32 alphanumeric characters.');
     rl.close();
     process.exit(1);
   }
@@ -81,12 +80,40 @@ async function setupCommand() {
     } else {
       log('✓ All required functions available');
     }
-  } catch (error) {
+  } catch (error: unknown) {
     log('\n✗ Connection failed');
-    log('\nPossible issues:');
-    log('  - Invalid token');
-    log('  - Network connectivity');
-    log('  - Web services not enabled for your account');
+    if (error instanceof Error && 'code' in error) {
+      const code = (error as { code: string }).code;
+      log(`  Error code: ${code}`);
+      switch (code) {
+        case 'invalidtoken':
+          log('  Action: Verify your token at edisciplinas.usp.br/user/managetoken.php');
+          log('  Ensure it is for "Moodle mobile web service"');
+          break;
+        case 'accessexception':
+          log('  Action: Token is valid but user lacks web service capability.');
+          log('  Contact STI to request Moodle mobile web service access.');
+          break;
+        case 'requireloginerror':
+          log('  Action: Token session issue. Regenerate token and try again.');
+          break;
+        default:
+          log('  See Moodle error code above for diagnosis.');
+      }
+    } else if (error instanceof Error) {
+      const msg = error.message;
+      if (msg.includes('timed out') || msg.includes('TIMEOUT')) {
+        log('  Error: Connection timed out. Check network connectivity.');
+      } else if (msg.includes('ECONNREFUSED') || msg.includes('ENOTFOUND')) {
+        log('  Error: Cannot reach server. Check base URL and network.');
+      } else if (msg.includes('HTTP')) {
+        log(`  Error: ${msg}`);
+      } else {
+        log('  Error: Unexpected failure. Check base URL and try again.');
+      }
+    } else {
+      log('  Error: Unexpected failure.');
+    }
 
     const saveAnyway = await question('\nSave configuration anyway? (y/N): ');
     if (saveAnyway.toLowerCase() !== 'y') {

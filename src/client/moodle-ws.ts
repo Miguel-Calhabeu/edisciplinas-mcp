@@ -27,7 +27,7 @@ const MoodleSiteInfoSchema = z.object({
   fullname: z.string(),
   firstname: z.string(),
   lastname: z.string(),
-  email: z.string(),
+  email: z.string().optional(),
   lang: z.string(),
   siteurl: z.string(),
   userpictureurl: z.string().optional(),
@@ -234,7 +234,6 @@ export interface MoodleClientConfig {
   baseUrl: string;
   token: string;
   timeout?: number; // ms
-  connectTimeout?: number; // ms
   maxRetries?: number;
   rateLimit?: number; // ms between requests
   maxFileDownloadBytes?: number;
@@ -354,7 +353,6 @@ export class MoodleClient {
       baseUrl: config.baseUrl.replace(/\/$/, ''),
       token: config.token,
       timeout: config.timeout ?? 30000,
-      connectTimeout: config.connectTimeout ?? 10000,
       maxRetries: config.maxRetries ?? 2,
       rateLimit: config.rateLimit ?? 1000,
       maxFileDownloadBytes: config.maxFileDownloadBytes ?? 50 * 1024 * 1024,

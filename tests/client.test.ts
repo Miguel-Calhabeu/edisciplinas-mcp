@@ -46,6 +46,52 @@ describe('MoodleClient', () => {
       expect(result.username).toBe('testuser');
     });
 
+    it('should accept production-shaped response without email field', async () => {
+      // Real Moodle 4.2 core_webservice_get_site_info does NOT return email.
+      // This fixture matches the authoritative Moodle return contract.
+      const productionResponse = {
+        sitename: 'E-Disciplinas',
+        siteurl: 'https://edisciplinas.usp.br',
+        username: 'student123',
+        firstname: 'Maria',
+        lastname: 'Silva',
+        fullname: 'Maria Silva',
+        lang: 'pt_br',
+        userid: 98765,
+        userpictureurl: 'https://edisciplinas.usp.br/theme/image.php/boost/core/1700000000/u/f2',
+        siteid: 1,
+        downloadfiles: 1,
+        uploadfiles: 0,
+        release: '4.2.3 (Build: 20240115)',
+        version: '2023100900',
+        functions: [
+          { name: 'core_webservice_get_site_info', version: '2024042300' },
+          { name: 'core_course_get_enrolled_courses_by_timeline_classification', version: '2024042300' },
+          { name: 'core_course_get_contents', version: '2024042300' },
+          { name: 'mod_page_get_pages_by_courses', version: '2024042300' },
+          { name: 'mod_resource_get_resources_by_courses', version: '2024042300' },
+          { name: 'mod_label_get_labels_by_courses', version: '2024042300' },
+          { name: 'core_course_search_courses', version: '2024042300' },
+        ],
+        usercanmanageownfiles: true,
+        userhomepage: 1,
+        userissiteadmin: false,
+        theme: 'boost',
+      };
+
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () => productionResponse,
+      });
+
+      const result = await client.getSiteInfo();
+      expect(result.userid).toBe(98765);
+      expect(result.username).toBe('student123');
+      expect(result.email).toBeUndefined();
+      expect(result.functions).toBeDefined();
+      expect(result.functions!.length).toBe(7);
+    });
+
     it('should throw MoodleAuthError on invalid token', async () => {
       mockFetch.mockResolvedValueOnce({
         ok: true,
@@ -170,6 +216,62 @@ describe('MoodleClient', () => {
       // Ensure no token value leaks
       const serialized = JSON.stringify(info);
       expect(serialized).not.toContain(mockToken);
+    });
+  });
+
+  describe('error code mapping', () => {
+    it('should expose invalidtoken code for setup error handler', async () => {
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          errorcode: 'invalidtoken',
+          message: 'Invalid token - token not found',
+        }),
+      });
+
+      try {
+        await client.getSiteInfo();
+        fail('Should have thrown');
+      } catch (error) {
+        expect(error).toBeInstanceOf(MoodleAuthError);
+        expect((error as MoodleAuthError).code).toBe('invalidtoken');
+      }
+    });
+
+    it('should expose accessexception code for setup error handler', async () => {
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          errorcode: 'accessexception',
+          message: 'Access control exception',
+        }),
+      });
+
+      try {
+        await client.getSiteInfo();
+        fail('Should have thrown');
+      } catch (error) {
+        expect(error).toBeInstanceOf(MoodleAuthError);
+        expect((error as MoodleAuthError).code).toBe('accessexception');
+      }
+    });
+
+    it('should expose requireloginerror code for setup error handler', async () => {
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          errorcode: 'requireloginerror',
+          message: 'Login required',
+        }),
+      });
+
+      try {
+        await client.getSiteInfo();
+        fail('Should have thrown');
+      } catch (error) {
+        expect(error).toBeInstanceOf(MoodleAuthError);
+        expect((error as MoodleAuthError).code).toBe('requireloginerror');
+      }
     });
   });
 
