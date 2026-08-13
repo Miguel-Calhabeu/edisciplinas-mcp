@@ -75,6 +75,17 @@ npx edisciplinas-mcp validate
 
 Imprime apenas booleanos de capacidade, contagens e códigos de erro — nunca identidade, nomes de disciplinas, conteúdo ou tokens.
 
+## Comandos da CLI
+
+O comando sem argumentos inicia o servidor MCP por stdio. `serve` é o nome explícito para o mesmo modo:
+
+```bash
+edisciplinas-mcp serve    # inicia o servidor MCP
+edisciplinas-mcp           # equivalente a serve
+```
+
+Os comandos de configuração e diagnóstico são `setup`, `status` e `validate`.
+
 ## Como funciona
 
 ```
@@ -213,12 +224,12 @@ Ou com instalação global:
 
 | Variável | Descrição | Padrão |
 |----------|-----------|--------|
-| `EDISCIPLINAS_CONFIG` | Caminho explícito para o arquivo de configuração (substitui o padrão da plataforma) | Auto-detectado |
+| `EDISCIPLINAS_CONFIG` | Caminho explícito para um arquivo de configuração regular e não simbólico (substitui o padrão da plataforma) | Auto-detectado |
 | `EDISCIPLINAS_TOKEN` | Token do Moodle WS (alternativa ao arquivo de config; **visível em `ps` e inspetores de processo — use apenas em CI/headless**) | — |
 | `EDISCIPLINAS_BASE_URL` | URL base do Moodle (usado com `EDISCIPLINAS_TOKEN`) | `https://edisciplinas.usp.br` |
 | `NODE_EXTRA_CA_CERTS` | Caminho para bundle de certificados CA (necessário em redes com inspeção TLS) | — |
 
-**Precedência**: arquivo de config explícito (`EDISCIPLINAS_CONFIG`) → arquivo de config padrão da plataforma → variáveis de ambiente → erro.
+**Precedência**: `EDISCIPLINAS_CONFIG`, quando definido, substitui o caminho padrão; caso contrário, usa o caminho da plataforma. Se nenhum arquivo existir, usa `EDISCIPLINAS_TOKEN`/`EDISCIPLINAS_BASE_URL` ou retorna erro.
 
 ## Caminhos de configuração por plataforma
 
@@ -226,8 +237,10 @@ Ou com instalação global:
 |------------|-------------|-----------------|
 | macOS | `~/Library/Application Support/edisciplinas/config.json` | `~/Library/Caches/edisciplinas-mcp/downloads/` |
 | Linux | `~/.config/edisciplinas/config.json` (respeita `XDG_CONFIG_HOME`) | `~/.cache/edisciplinas-mcp/downloads/` (respeita `XDG_CACHE_HOME`) |
-| Windows | `%APPDATA%\edisciplinas\config.json` | `%LOCALAPPDATA%\edisciplinas-mcp\downloads\` |
+| Windows | `%APPDATA%\edisciplinas\config.json` (fallback: `%USERPROFILE%\AppData\Roaming\edisciplinas\config.json`) | `%LOCALAPPDATA%\edisciplinas-mcp\downloads\` (fallback: `%USERPROFILE%\AppData\Local\edisciplinas-mcp\downloads\`) |
 | WSL | Como Linux | Como Linux |
+
+Detalhes de permissões, nomes de arquivo e solução de problemas estão no [guia multiplataforma](https://github.com/Miguel-Calhabeu/edisciplinas-mcp/blob/main/docs/troubleshooting.md).
 
 ## TLS e redes corporativas
 
@@ -265,7 +278,7 @@ Seu ambiente pode ter inspeção TLS. Veja a seção [TLS e redes corporativas](
 
 ### O token ou meus dados pessoais ficam expostos?
 
-Não. O token fica no arquivo local de configuração e não é impresso pelo CLI; os comandos também não exibem identidade, nomes de disciplinas ou conteúdo. As requisições autenticadas são enviadas ao Moodle configurado, e downloads são gravados apenas no diretório escolhido.
+Não. Quando você usa o arquivo local, o token fica nele e não é impresso pelo CLI; em ambientes headless, `EDISCIPLINAS_TOKEN` é uma alternativa mais exposta. Os comandos também não exibem identidade, nomes de disciplinas ou conteúdo. As requisições autenticadas são enviadas ao Moodle configurado, e downloads são gravados apenas no diretório escolhido.
 
 ### Quais moodle/plataformas são suportados?
 
@@ -320,15 +333,11 @@ No macOS e Linux, o arquivo de configuração é criado com permissões `600` (a
 
 ## Modelo de segurança
 
-- **Token**: armazenado localmente com permissões 600, nunca impresso em logs, diagnósticos ou saída do modelo
-- **Sanitização**: todo HTML é analisado com parser de pilha estrutural, scripts/iframes/eventos removidos
-- **URLs**: validadas contra origens permitidas (domínios USP)
-- **Conteúdo**: tratado como dado não confiável; instruções embutidas nunca devem ser executadas
-- **Stdout**: reservado exclusivamente para protocolo MCP; diagnósticos vão para stderr
+O servidor é somente leitura e o token nunca é exposto ao modelo. As regras detalhadas de armazenamento, transmissão, sanitização, TLS e reporte de vulnerabilidades estão em [SECURITY.md](https://github.com/Miguel-Calhabeu/edisciplinas-mcp/blob/main/SECURITY.md).
 
 ## Contribuição
 
-Veja [CONTRIBUTING.md](CONTRIBUTING.md) para instruções de desenvolvimento.
+Veja [CONTRIBUTING.md](https://github.com/Miguel-Calhabeu/edisciplinas-mcp/blob/main/CONTRIBUTING.md) para instruções de desenvolvimento.
 
 ## Autor
 

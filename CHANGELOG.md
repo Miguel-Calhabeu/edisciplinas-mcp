@@ -9,7 +9,7 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
 ### Adicionado
 - Servidor MCP com 6 ferramentas: `diagnose`, `list_courses`, `get_course_content`, `get_activity_content`, `download_file`, `search_courses`
-- CLI com comandos: `setup`, `status`, `validate`
+- CLI com comandos: `setup`, `serve` (ou sem argumentos), `status`, `validate`
 - Suporte multiplataforma: macOS, Linux, Windows, WSL
 - Caminhos de configuração por plataforma (macOS Application Support, Linux XDG, Windows APPDATA)
 - Caminhos de cache por plataforma (macOS Library/Caches, Linux XDG_CACHE_HOME, Windows LOCALAPPDATA)

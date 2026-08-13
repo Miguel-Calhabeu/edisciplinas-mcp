@@ -6,7 +6,7 @@
  * - Secret redaction
  * - Proper error handling
  * - Source URL provenance
- * - Bounded but materially complete output (no lossy truncation)
+ * - Bounded output with explicit truncation metadata for long text
  */
 
 import { MoodleClient, MoodleDownloadError } from '../client/moodle-ws.js';
@@ -24,7 +24,7 @@ function toBool(value: number | boolean | undefined | null): boolean {
   return value === 1 || value === true;
 }
 
-/** Maximum characters for full HTML fields in tool output (configurable by callers) */
+/** Maximum characters for HTML fields in tool output (configurable by callers) */
 const DEFAULT_MAX_HTML_CHARS = 20000;
 
 /**
@@ -263,7 +263,7 @@ export function registerTools(server: McpServer, client: MoodleClient): void {
             visible: toBool(section.visible),
           };
 
-          // Section summary - full content, no lossy truncation
+          // Section summary with explicit truncation metadata when bounded
           if (section.summary) {
             const sanitized = sanitizeHtml(section.summary);
             sectionResult.summary = boundedText(sanitized);
@@ -286,7 +286,7 @@ export function registerTools(server: McpServer, client: MoodleClient): void {
               url: mod.url && isUrlAllowed(mod.url) ? mod.url : null,
             };
 
-            // Module description - full content
+            // Module description with explicit truncation metadata when bounded
             if (mod.description) {
               modResult.description = boundedText(sanitizeHtml(mod.description));
             }

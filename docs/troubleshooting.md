@@ -6,7 +6,7 @@
 |------------|--------|-------------|
 | macOS | ✅ Testado | Config em `~/Library/Application Support/` |
 | Linux | ✅ Testado | Respeita `XDG_CONFIG_HOME` e `XDG_CACHE_HOME` |
-| Windows | ✅ Suportado | Config em `%APPDATA%`; permissões de arquivo são no-op |
+| Windows | ✅ Suportado | Config em `%APPDATA%` (fallback em `%USERPROFILE%\AppData\Roaming`); permissões de arquivo são no-op |
 | WSL | ✅ Suportado | Comporta-se como Linux |
 
 ## Caminhos por plataforma
@@ -15,13 +15,13 @@
 
 - **macOS**: `~/Library/Application Support/edisciplinas/config.json`
 - **Linux**: `~/.config/edisciplinas/config.json` (ou `$XDG_CONFIG_HOME/edisciplinas/config.json`)
-- **Windows**: `%APPDATA%\edisciplinas\config.json`
+- **Windows**: `%APPDATA%\edisciplinas\config.json` (fallback: `%USERPROFILE%\AppData\Roaming\edisciplinas\config.json`)
 
 ### Cache e downloads
 
 - **macOS**: `~/Library/Caches/edisciplinas-mcp/downloads/`
 - **Linux**: `~/.cache/edisciplinas-mcp/downloads/` (ou `$XDG_CACHE_HOME/edisciplinas-mcp/downloads/`)
-- **Windows**: `%LOCALAPPDATA%\edisciplinas-mcp\downloads\`
+- **Windows**: `%LOCALAPPDATA%\edisciplinas-mcp\downloads\` (fallback: `%USERPROFILE%\AppData\Local\edisciplinas-mcp\downloads\`)
 
 ## Nomes de arquivo no Windows
 
@@ -48,6 +48,8 @@ Se usar um caminho customizado:
 export EDISCIPLINAS_CONFIG=/caminho/para/config.json
 npx edisciplinas-mcp setup
 ```
+
+O diretório pai precisa existir e o caminho deve apontar para um arquivo regular, não para um link simbólico. O arquivo é criado com permissões 600 no macOS/Linux.
 
 ### Erro de certificado TLS / "self-signed certificate in certificate chain"
 

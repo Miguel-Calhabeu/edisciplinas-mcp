@@ -17,7 +17,7 @@ Responderemos o mais rápido possível e trabalharemos em uma correção antes d
 
 O token do Moodle Web Services é a credencial principal deste projeto. As proteções implementadas:
 
-1. **Armazenamento**: salvo em arquivo local com permissões 600 (somente proprietário) no macOS/Linux. No Windows, o `chmod` é sem efeito; restrição manual é recomendada.
+1. **Armazenamento**: quando configurado por arquivo, salvo com permissões 600 (somente proprietário) no macOS/Linux. No Windows, o `chmod` é sem efeito; restrição manual é recomendada. `EDISCIPLINAS_TOKEN` é uma alternativa para ambientes headless e fica exposta a inspetores do processo.
 
 2. **Nunca exposto**: o token nunca aparece em:
    - Saída padrão (stdout) — reservada para protocolo MCP
@@ -33,7 +33,7 @@ O token do Moodle Web Services é a credencial principal deste projeto. As prote
 
 - Nunca compartilhe seu token
 - Nunca coloque o token em argv ou flags de linha de comando
-- Use `EDISCIPLINAS_CONFIG` para caminhos customizados, não para armazenar o token em texto
+- Use `EDISCIPLINAS_CONFIG` apenas para apontar para um arquivo regular e não simbólico; mantenha o token nesse arquivo ou em um gerenciador de segredos, nunca em argv
 - Revogue tokens comprometidos em [edisciplinas.usp.br/user/managetoken.php](https://edisciplinas.usp.br/user/managetoken.php)
 - Nunca desabilite verificação TLS (`NODE_TLS_REJECT_UNAUTHORIZED=0`)
 

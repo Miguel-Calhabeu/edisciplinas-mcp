@@ -6,7 +6,6 @@ Contribuições são bem-vindas! Este projeto foi desenvolvido com apoio de LLMs
 
 - Node.js >= 22
 - npm
-- Token do Moodle Web Services (para testes autenticados)
 
 ## Ambiente de desenvolvimento
 
@@ -24,15 +23,15 @@ npm run build
 # Execute testes
 npm test
 
-# Verifique tipos
-npm run typecheck
+# Verifique tipos e lint
+npm run lint
 ```
 
 ## Estrutura do projeto
 
 ```
 src/
-├── cli.ts              # CLI: setup, status, validate, inicia servidor
+├── cli.ts              # CLI: setup, serve, status, validate, inicia servidor
 ├── server.ts           # Servidor MCP, transporte stdio
 ├── client/
 │   └── moodle-ws.ts    # Cliente Moodle WS (fetch, retry, rate limit, download)
@@ -50,7 +49,7 @@ src/
 2. Crie uma branch: `git checkout -b minha-feature`
 3. Faça suas alterações
 4. Rode os testes: `npm test`
-5. Verifique tipos: `npm run typecheck`
+5. Verifique tipos e lint: `npm run lint`
 6. Commit com mensagem descritiva
 7. Abra um Pull Request
 
@@ -62,7 +61,7 @@ Os testes estão em `tests/` e usam Jest. Para rodar:
 npm test
 ```
 
-Testes que dependem de autenticação real precisam de um token válido configurado via `npx edisciplinas-mcp setup`.
+Os testes padrão usam dados e requisições simulados; não exigem token nem devem fazer chamadas autenticadas reais ao Moodle.
 
 ## Convenções de código
 

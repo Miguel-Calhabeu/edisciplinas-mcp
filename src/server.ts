@@ -44,15 +44,6 @@ export async function startServer(): Promise<void> {
     maxFileDownloadBytes: config.maxFileDownloadBytes,
   });
 
-  // Test connection (optional - don't fail if offline)
-  try {
-    await client.getSiteInfo();
-    process.stderr.write('Connected to Moodle\n');
-  } catch (error) {
-    process.stderr.write(`Warning: Could not verify connection: ${error}\n`);
-    // Continue anyway - tools will show proper errors
-  }
-
   // Create MCP server
   const server = new McpServer({
     name: 'edisciplinas-mcp',
@@ -65,8 +56,21 @@ export async function startServer(): Promise<void> {
   // Connect via stdio
   const transport = new StdioServerTransport();
   await server.connect(transport);
+  // The CLI readline interface is closed before server startup, which pauses
+  // stdin. Resume it only after the MCP transport is listening so early host
+  // messages remain buffered until the server is ready to consume them.
+  process.stdin.resume();
 
   process.stderr.write('E-Disciplinas MCP server running\n');
+
+  // Test connection (optional - don't fail if offline)
+  try {
+    await client.getSiteInfo();
+    process.stderr.write('Connected to Moodle\n');
+  } catch (error) {
+    process.stderr.write(`Warning: Could not verify connection: ${error}\n`);
+    // Continue anyway - tools will show proper errors
+  }
 }
 
 async function main() {

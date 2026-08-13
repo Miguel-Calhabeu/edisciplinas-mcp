@@ -307,7 +307,8 @@ function hasExplicitConfigPath(): boolean {
 
 /**
  * Load configuration from file.
- * Precedence: EDISCIPLINAS_CONFIG → default platform path → EDISCIPLINAS_TOKEN env var.
+ * Precedence: explicit EDISCIPLINAS_CONFIG path or the default platform path,
+ * then EDISCIPLINAS_TOKEN/EDISCIPLINAS_BASE_URL when no config file exists.
  */
 export function loadConfig(): Config {
   // 1. Try explicit config path or default platform path
