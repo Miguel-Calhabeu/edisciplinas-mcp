@@ -6,7 +6,7 @@
  * - Secret redaction
  * - Proper error handling
  * - Source URL provenance
- * - Bounded but materially complete output (no lossy truncation)
+ * - Bounded output with explicit truncation metadata for long text
  */
 
 import { MoodleClient, MoodleDownloadError } from '../client/moodle-ws.js';
@@ -24,7 +24,7 @@ function toBool(value: number | boolean | undefined | null): boolean {
   return value === 1 || value === true;
 }
 
-/** Maximum characters for full HTML fields in tool output (configurable by callers) */
+/** Maximum characters for HTML fields in tool output (configurable by callers) */
 const DEFAULT_MAX_HTML_CHARS = 20000;
 
 /**
@@ -40,6 +40,26 @@ function boundedText(text: string, limit: number = DEFAULT_MAX_HTML_CHARS): { te
     truncated: true,
     originalLength: text.length,
   };
+}
+
+function redactSensitiveText(text: string): string {
+  return text.replace(/(?<![A-Za-z0-9])[A-Za-z0-9]{32}(?![A-Za-z0-9])/g, '[REDACTED_TOKEN]');
+}
+
+function redactUrl(url: string): string {
+  try {
+    const parsed = new URL(url);
+    parsed.username = '';
+    parsed.password = '';
+    for (const key of parsed.searchParams.keys()) {
+      if (/token|password|secret|credential|api[_-]?key/i.test(key)) {
+        parsed.searchParams.set(key, '[REDACTED_TOKEN]');
+      }
+    }
+    return redactSensitiveText(parsed.toString());
+  } catch {
+    return redactSensitiveText(url);
+  }
 }
 
 /**
@@ -61,7 +81,7 @@ function formatError(error: unknown): { content: Array<{ type: 'text'; text: str
   }
 
   // Redact any potential tokens from error messages
-  message = message.replace(/[a-f0-9]{32,}/gi, '[REDACTED_TOKEN]');
+  message = redactSensitiveText(message);
 
   return {
     content: [{
@@ -150,7 +170,7 @@ export function registerTools(server: McpServer, client: MoodleClient): void {
             text: JSON.stringify({
               status: 'connected',
               connection: {
-                baseUrl: client.getBaseUrl(),
+                baseUrl: redactUrl(client.getBaseUrl()),
                 tokenConfigured: tokenInfo.configured,
                 tokenValid: tokenInfo.valid,
               },
@@ -243,7 +263,7 @@ export function registerTools(server: McpServer, client: MoodleClient): void {
             visible: toBool(section.visible),
           };
 
-          // Section summary - full content, no lossy truncation
+          // Section summary with explicit truncation metadata when bounded
           if (section.summary) {
             const sanitized = sanitizeHtml(section.summary);
             sectionResult.summary = boundedText(sanitized);
@@ -266,7 +286,7 @@ export function registerTools(server: McpServer, client: MoodleClient): void {
               url: mod.url && isUrlAllowed(mod.url) ? mod.url : null,
             };
 
-            // Module description - full content
+            // Module description with explicit truncation metadata when bounded
             if (mod.description) {
               modResult.description = boundedText(sanitizeHtml(mod.description));
             }
@@ -561,7 +581,7 @@ export function registerTools(server: McpServer, client: MoodleClient): void {
       fileUrl: z.string().url()
         .describe('File URL from get_activity_content or get_course_content response'),
       destDir: z.string().optional()
-        .describe('Custom destination directory (default: ~/.cache/edisciplinas-mcp/downloads)'),
+        .describe('Custom destination directory. Default: Linux $XDG_CACHE_HOME/edisciplinas-mcp/downloads (or ~/.cache), macOS ~/Library/Caches/edisciplinas-mcp/downloads, Windows %LOCALAPPDATA%/edisciplinas-mcp/downloads.'),
       filename: z.string().optional()
         .describe('Override filename for saved file'),
     },
@@ -587,8 +607,8 @@ export function registerTools(server: McpServer, client: MoodleClient): void {
             content: [{
               type: 'text' as const,
               text: JSON.stringify({
-                error: error.message,
-                fileUrl,
+                error: redactSensitiveText(error.message),
+                fileUrl: redactUrl(fileUrl),
               }, null, 2),
             }],
             isError: true,

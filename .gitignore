@@ -2,6 +2,8 @@ node_modules/
 dist/
 *.js.map
 *.d.ts
+*.d.ts.map
 !jest.config.js
 .env
 config.json
+*.tgz

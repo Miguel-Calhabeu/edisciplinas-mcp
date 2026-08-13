@@ -1,10 +1,9 @@
-import { describe, it, expect, beforeEach, afterEach } from '@jest/globals';
+import { describe, it, expect, beforeEach, afterEach, afterAll } from '@jest/globals';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import { spawn } from 'child_process';
 import { fileURLToPath } from 'url';
-import { getConfigPath } from '../src/config/loader.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -19,8 +18,12 @@ const CLI_PATH = path.resolve(__dirname, '..', 'dist', 'cli.js');
 
 function runCli(args: string[], stdin?: string): Promise<{ stdout: string; stderr: string; exitCode: number }> {
   return new Promise((resolve) => {
+    const env = { ...process.env };
+    delete env.EDISCIPLINAS_TOKEN;
+    delete env.EDISCIPLINAS_BASE_URL;
     const child = spawn('node', [CLI_PATH, ...args], {
       stdio: ['pipe', 'pipe', 'pipe'],
+      env,
       timeout: 10000,
     });
 
@@ -47,20 +50,91 @@ function runCli(args: string[], stdin?: string): Promise<{ stdout: string; stder
   });
 }
 
+function runInteractiveCli(
+  args: string[],
+  inputs: string[],
+): Promise<{ stdout: string; stderr: string; exitCode: number }> {
+  return new Promise((resolve) => {
+    const env = { ...process.env };
+    delete env.EDISCIPLINAS_TOKEN;
+    delete env.EDISCIPLINAS_BASE_URL;
+    const child = spawn('node', [CLI_PATH, ...args], {
+      stdio: ['pipe', 'pipe', 'pipe'],
+      env,
+      timeout: 10000,
+    });
+
+    let stdout = '';
+    let stderr = '';
+    let inputIndex = 0;
+    let tokenTimer: ReturnType<typeof setTimeout> | undefined;
+
+    const sendInput = () => {
+      if (inputIndex < inputs.length) {
+        child.stdin.write(`${inputs[inputIndex++]}\n`);
+      }
+    };
+
+    child.stdout.on('data', (data) => { stdout += data.toString(); });
+    child.stderr.on('data', (data) => {
+      stderr += data.toString();
+      if (inputIndex === 0 && stderr.includes('Base URL')) {
+        sendInput();
+        tokenTimer = setTimeout(() => {
+          if (inputIndex === 1) sendInput();
+        }, 50);
+      }
+      if (inputIndex === 2 && stderr.includes('Save configuration anyway')) {
+        sendInput();
+        child.stdin.end();
+      }
+    });
+
+    child.on('close', (code) => {
+      if (tokenTimer) clearTimeout(tokenTimer);
+      resolve({ stdout, stderr, exitCode: code ?? 1 });
+    });
+
+    child.on('error', () => {
+      if (tokenTimer) clearTimeout(tokenTimer);
+      resolve({ stdout, stderr, exitCode: 1 });
+    });
+  });
+}
+
 describe('First-run setup flow (absent config)', () => {
   let tempConfigDir: string;
+  const previousConfigPath = process.env.EDISCIPLINAS_CONFIG;
+  const previousToken = process.env.EDISCIPLINAS_TOKEN;
+  const previousBaseUrl = process.env.EDISCIPLINAS_BASE_URL;
 
   beforeEach(() => {
-    // Remove any existing config to ensure clean first-run state
-    const configPath = getConfigPath();
-    if (fs.existsSync(configPath)) {
-      fs.unlinkSync(configPath);
-    }
     tempConfigDir = fs.mkdtempSync(path.join(os.tmpdir(), 'edisc-test-config-'));
+    process.env.EDISCIPLINAS_CONFIG = path.join(tempConfigDir, 'config.json');
+    delete process.env.EDISCIPLINAS_TOKEN;
+    delete process.env.EDISCIPLINAS_BASE_URL;
   });
 
   afterEach(() => {
     fs.rmSync(tempConfigDir, { recursive: true, force: true });
+  });
+
+  afterAll(() => {
+    if (previousConfigPath === undefined) {
+      delete process.env.EDISCIPLINAS_CONFIG;
+    } else {
+      process.env.EDISCIPLINAS_CONFIG = previousConfigPath;
+    }
+    if (previousToken === undefined) {
+      delete process.env.EDISCIPLINAS_TOKEN;
+    } else {
+      process.env.EDISCIPLINAS_TOKEN = previousToken;
+    }
+    if (previousBaseUrl === undefined) {
+      delete process.env.EDISCIPLINAS_BASE_URL;
+    } else {
+      process.env.EDISCIPLINAS_BASE_URL = previousBaseUrl;
+    }
   });
 
   it('setup command should reach interactive prompts when config does not exist', async () => {
@@ -109,11 +183,11 @@ describe('First-run setup flow (absent config)', () => {
     const fakeConfigDir = path.join(tmpHome, 'Library', 'Application Support', 'edisciplinas');
 
     try {
-      // Feed valid-looking inputs: accept default base URL, provide valid-format token
+      // Feed valid-looking inputs, provide valid-format token
       // The connection test will fail (no real Moodle), but we answer 'y' to save anyway
       const stdin = [
-        '',                           // accept default base URL
-        'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4', // valid-format token
+        'https://127.0.0.1:9',
+        'test'.repeat(8),              // valid-format token
         '',                           // wait for connection test result
         '',                           // wait for "Save anyway?" prompt
       ].join('\n');
@@ -131,9 +205,9 @@ describe('First-run setup flow (absent config)', () => {
   });
 
   it('setup output should never contain raw token', async () => {
-    const testToken = 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4';
+    const testToken = 'test'.repeat(8);
     const stdin = [
-      '',
+      'https://127.0.0.1:9',
       testToken,
     ].join('\n');
 
@@ -145,12 +219,17 @@ describe('First-run setup flow (absent config)', () => {
   });
 
   it('setup should accept 32-char alphanumeric tokens', async () => {
-    // Valid alphanumeric token (not just hex) should pass validation.
-    // The old regex /^[a-f0-9]{32}$/i rejected tokens with g-z.
-    const result = await runCli(['setup'], '');
+    const token = 'g'.repeat(32);
+    const result = await runInteractiveCli(['setup'], [
+      'https://127.0.0.1:9',
+      token,
+      'y',
+    ]);
 
-    // Should show the prompt with updated wording
-    expect(result.stderr).toContain('32 alphanumeric characters');
-    expect(result.stderr).not.toContain('32 hex');
+    expect(result.stderr).not.toContain('Invalid token format');
+    expect(result.stderr).toContain('Configuration saved');
+    expect(fs.existsSync(process.env.EDISCIPLINAS_CONFIG as string)).toBe(true);
+    expect(result.stdout).not.toContain(token);
+    expect(result.stderr).not.toContain(token);
   });
 });

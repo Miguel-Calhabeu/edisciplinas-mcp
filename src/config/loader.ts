@@ -4,6 +4,13 @@
  * Handles secure token storage and configuration management.
  * Token is never exposed in logs, diagnostics, or model output.
  * Never accepts passwords. One secure token storage path.
+ *
+ * Cross-platform config paths:
+ *   macOS:   ~/Library/Application Support/edisciplinas/config.json
+ *   Linux:   ~/.config/edisciplinas/config.json   (respects XDG_CONFIG_HOME)
+ *   Windows: %APPDATA%\edisciplinas\config.json
+ *
+ * Override: EDISCIPLINAS_CONFIG env var (validated as regular file, non-symlink)
  */
 
 import * as fs from 'fs';
@@ -12,8 +19,15 @@ import * as os from 'os';
 import { z } from 'zod';
 
 const ConfigSchema = z.object({
-  baseUrl: z.string().url().default('https://edisciplinas.usp.br'),
-  token: z.string().min(1, 'Token is required'),
+  baseUrl: z.string().url().refine((value) => {
+    try {
+      const url = new URL(value);
+      return url.protocol === 'https:' && !url.username && !url.password && !url.search && !url.hash;
+    } catch {
+      return false;
+    }
+  }, 'Base URL must use HTTPS without credentials or query parameters').default('https://edisciplinas.usp.br'),
+  token: z.string().regex(/^[a-zA-Z0-9]{32}$/, 'Token must be 32 alphanumeric characters'),
   timeout: z.number().min(1000).max(120000).default(30000),
   rateLimit: z.number().min(100).max(10000).default(1000),
   maxFileDownloadBytes: z.number().min(1024).max(500 * 1024 * 1024).default(50 * 1024 * 1024),
@@ -23,59 +37,326 @@ export type Config = z.infer<typeof ConfigSchema>;
 
 const CONFIG_DIR_NAME = 'edisciplinas';
 const CONFIG_FILE_NAME = 'config.json';
+const NO_FOLLOW_FLAG = (fs.constants as { O_NOFOLLOW?: number }).O_NOFOLLOW ?? 0;
+const DIRECTORY_FLAG = (fs.constants as { O_DIRECTORY?: number }).O_DIRECTORY ?? 0;
+
+type OpenDirectory = {
+  path: string;
+  fd?: number;
+};
+
+function isMissingPathError(error: unknown): boolean {
+  return typeof error === 'object' && error !== null &&
+    (error as NodeJS.ErrnoException).code === 'ENOENT';
+}
+
+function redactConfigUrl(url: string): string {
+  return url.replace(/(?<![A-Za-z0-9])[A-Za-z0-9]{32}(?![A-Za-z0-9])/g, '[REDACTED_TOKEN]');
+}
+
+function isBenignMacAlias(directoryPath: string): boolean {
+  if (process.platform !== 'darwin') return false;
+  const aliases = ['/etc', '/tmp', '/var'];
+  if (!aliases.includes(directoryPath)) return false;
+  return fs.realpathSync.native(directoryPath) === path.join('/private', directoryPath);
+}
+
+function assertSafeConfigParents(configPath: string): void {
+  let current = path.dirname(configPath);
+
+  while (true) {
+    try {
+      const stats = fs.lstatSync(current);
+      if (stats.isSymbolicLink() && !isBenignMacAlias(current)) {
+        throw new Error(
+          `Config directory is a symlink: ${current}\n` +
+          'For security, use regular directories for the config path.'
+        );
+      }
+      if (!stats.isDirectory() && !(stats.isSymbolicLink() && isBenignMacAlias(current))) {
+        throw new Error(`Config parent is not a directory: ${current}`);
+      }
+    } catch (error) {
+      if (!isMissingPathError(error)) {
+        throw error;
+      }
+    }
+
+    const parent = path.dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
+}
+
+function openDirectoryNoFollow(directoryPath: string, createMissing: boolean): OpenDirectory {
+  assertSafeConfigParents(path.join(directoryPath, CONFIG_FILE_NAME));
+
+  if (process.platform === 'win32') {
+    if (createMissing) {
+      fs.mkdirSync(directoryPath, { recursive: true, mode: 0o700 });
+      assertSafeConfigParents(path.join(directoryPath, CONFIG_FILE_NAME));
+    }
+    return { path: fs.realpathSync.native(directoryPath) };
+  }
+
+  if (createMissing) {
+    fs.mkdirSync(directoryPath, { recursive: true, mode: 0o700 });
+    assertSafeConfigParents(path.join(directoryPath, CONFIG_FILE_NAME));
+  }
+  const resolvedPath = fs.realpathSync.native(directoryPath);
+
+  const directoryFd = fs.openSync(resolvedPath, fs.constants.O_RDONLY | DIRECTORY_FLAG | NO_FOLLOW_FLAG);
+  try {
+    const openedStats = fs.fstatSync(directoryFd);
+    const pathStats = fs.statSync(resolvedPath);
+    const configuredPath = fs.realpathSync.native(directoryPath);
+    if (
+      configuredPath !== resolvedPath ||
+      openedStats.dev !== pathStats.dev ||
+      openedStats.ino !== pathStats.ino
+    ) {
+      throw new Error(`Config directory changed while opening: ${directoryPath}`);
+    }
+    fs.fchmodSync(directoryFd, 0o700);
+    return { path: resolvedPath, fd: directoryFd };
+  } catch (error) {
+    fs.closeSync(directoryFd);
+    throw error;
+  }
+}
+
+function openConfigFile(configPath: string, flags: number, mode?: number, createParents = false): number {
+  if (process.platform === 'win32') {
+    const configDir = path.dirname(configPath);
+    const directory = openDirectoryNoFollow(configDir, createParents);
+    const filePath = path.join(directory.path, path.basename(configPath));
+    const directoryStats = fs.lstatSync(directory.path);
+    if (directoryStats.isSymbolicLink() || !directoryStats.isDirectory()) {
+      throw new Error(`Config directory changed while opening: ${configPath}`);
+    }
+
+    let expectedFileStats: fs.Stats | undefined;
+    try {
+      expectedFileStats = fs.lstatSync(filePath);
+      if (expectedFileStats.isSymbolicLink() || !expectedFileStats.isFile()) {
+        throw new Error(`Config path changed while opening: ${configPath}`);
+      }
+    } catch (error) {
+      if (!isMissingPathError(error)) throw error;
+    }
+
+    let openFlags = flags & ~fs.constants.O_TRUNC;
+    if (!expectedFileStats && (flags & fs.constants.O_CREAT)) {
+      openFlags |= fs.constants.O_EXCL;
+    }
+    const fileFd = fs.openSync(filePath, openFlags, mode);
+    try {
+      assertSafeConfigParents(configPath);
+      const currentConfigDir = fs.realpathSync.native(configDir);
+      const currentDirectoryStats = fs.lstatSync(directory.path);
+      const pathStats = fs.lstatSync(filePath);
+      const openedStats = fs.fstatSync(fileFd);
+      if (
+        currentConfigDir !== directory.path ||
+        currentDirectoryStats.isSymbolicLink() ||
+        !currentDirectoryStats.isDirectory() ||
+        currentDirectoryStats.dev !== directoryStats.dev ||
+        currentDirectoryStats.ino !== directoryStats.ino ||
+        pathStats.isSymbolicLink() ||
+        !pathStats.isFile() ||
+        (expectedFileStats !== undefined && (
+          pathStats.dev !== expectedFileStats.dev ||
+          pathStats.ino !== expectedFileStats.ino
+        )) ||
+        openedStats.dev !== pathStats.dev ||
+        openedStats.ino !== pathStats.ino
+      ) {
+        throw new Error(`Config path changed while opening: ${configPath}`);
+      }
+      return fileFd;
+    } catch (error) {
+      fs.closeSync(fileFd);
+      throw error;
+    }
+  }
+
+  const directory = openDirectoryNoFollow(path.dirname(configPath), createParents);
+  const directoryFd = directory.fd;
+  if (directoryFd === undefined) throw new Error('Config directory handle unavailable');
+  try {
+    const filePath = path.join(directory.path, path.basename(configPath));
+    const fileFd = fs.openSync(
+      filePath,
+      (flags & ~fs.constants.O_TRUNC) | NO_FOLLOW_FLAG,
+      mode,
+    );
+    try {
+      const openedFileStats = fs.fstatSync(fileFd);
+      const pathFileStats = fs.statSync(filePath);
+      const openedDirectoryStats = fs.fstatSync(directoryFd);
+      const pathDirectoryStats = fs.statSync(directory.path);
+      const configuredDirectoryPath = fs.realpathSync.native(path.dirname(configPath));
+      if (
+        openedFileStats.dev !== pathFileStats.dev ||
+        openedFileStats.ino !== pathFileStats.ino ||
+        openedDirectoryStats.dev !== pathDirectoryStats.dev ||
+        openedDirectoryStats.ino !== pathDirectoryStats.ino ||
+        configuredDirectoryPath !== directory.path
+      ) {
+        throw new Error(`Config file changed while opening: ${configPath}`);
+      }
+      return fileFd;
+    } catch (error) {
+      fs.closeSync(fileFd);
+      throw error;
+    }
+  } finally {
+    fs.closeSync(directoryFd);
+  }
+}
+
+function assertSafeConfigPath(configPath: string): void {
+  let stats: fs.Stats;
+  try {
+    stats = fs.lstatSync(configPath);
+  } catch (error) {
+    if (isMissingPathError(error)) {
+      return;
+    }
+    throw error;
+  }
+
+  if (stats.isSymbolicLink()) {
+    throw new Error(
+      `Config file is a symlink: ${configPath}\n` +
+      'For security, use a regular file. Set EDISCIPLINAS_CONFIG to point to the actual file.'
+    );
+  }
+  if (!stats.isFile()) {
+    throw new Error(`Config path is not a regular file: ${configPath}`);
+  }
+}
+
+function readConfigFile(configPath: string): string | undefined {
+  let fd: number;
+  try {
+    fd = openConfigFile(configPath, fs.constants.O_RDONLY);
+  } catch (error) {
+    if (isMissingPathError(error)) return undefined;
+    throw error;
+  }
+  try {
+    return fs.readFileSync(fd, 'utf-8');
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+function writeConfigFile(configPath: string, content: string): void {
+  const fd = openConfigFile(
+    configPath,
+    fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC | NO_FOLLOW_FLAG,
+    0o600,
+    false,
+  );
+  try {
+    if (process.platform !== 'win32') {
+      fs.fchmodSync(fd, 0o600);
+    }
+    fs.ftruncateSync(fd, 0);
+    fs.writeFileSync(fd, content, 'utf-8');
+  } finally {
+    fs.closeSync(fd);
+  }
+}
 
 /**
- * Get the default config directory path
+ * Get the default config directory path (platform-aware).
  */
-function getConfigDir(): string {
+function getDefaultConfigDir(): string {
   const platform = process.platform;
   const home = os.homedir();
 
   if (platform === 'darwin') {
     return path.join(home, 'Library', 'Application Support', CONFIG_DIR_NAME);
   }
-  // Linux and others
-  return path.join(home, '.config', CONFIG_DIR_NAME);
+  if (platform === 'win32') {
+    const appData = process.env.APPDATA || path.join(home, 'AppData', 'Roaming');
+    return path.join(appData, CONFIG_DIR_NAME);
+  }
+  // Linux, WSL, and others: respect XDG_CONFIG_HOME
+  const xdgConfig = process.env.XDG_CONFIG_HOME || path.join(home, '.config');
+  return path.join(xdgConfig, CONFIG_DIR_NAME);
 }
 
 /**
- * Get the config file path
+ * Get the config file path.
+ * EDISCIPLINAS_CONFIG env var overrides the default path when set.
  */
 export function getConfigPath(): string {
-  return path.join(getConfigDir(), CONFIG_FILE_NAME);
+  const explicit = process.env.EDISCIPLINAS_CONFIG;
+  if (explicit) {
+    return path.resolve(explicit);
+  }
+  return path.join(getDefaultConfigDir(), CONFIG_FILE_NAME);
+}
+
+function hasExplicitConfigPath(): boolean {
+  return Boolean(process.env.EDISCIPLINAS_CONFIG);
 }
 
 /**
- * Load configuration from file
+ * Load configuration from file.
+ * Precedence: explicit EDISCIPLINAS_CONFIG path or the default platform path,
+ * then EDISCIPLINAS_TOKEN/EDISCIPLINAS_BASE_URL when no config file exists.
  */
 export function loadConfig(): Config {
+  // 1. Try explicit config path or default platform path
   const configPath = getConfigPath();
+  assertSafeConfigPath(configPath);
 
-  if (!fs.existsSync(configPath)) {
-    throw new Error(
-      `Configuration not found at ${configPath}\n` +
-      'Run: npx edisciplinas-mcp setup'
-    );
-  }
-
-  // Check file permissions (should be 600)
-  const stats = fs.statSync(configPath);
-  const mode = (stats.mode & 0o777).toString(8);
-  if (mode !== '600') {
-    process.stderr.write(`Warning: Config file has permissions ${mode}, expected 600\n`);
-  }
-
-  try {
-    const raw = fs.readFileSync(configPath, 'utf-8');
-    const data = JSON.parse(raw);
-    return ConfigSchema.parse(data);
-  } catch (error) {
-    if (error instanceof z.ZodError) {
-      const issues = error.issues.map(i => `  - ${i.path.join('.')}: ${i.message}`).join('\n');
-      throw new Error(`Invalid configuration:\n${issues}`);
+  const raw = readConfigFile(configPath);
+  if (raw !== undefined) {
+    // Check file permissions (should be 600) - meaningful on Unix only
+    if (process.platform !== 'win32') {
+      try {
+        const stats = fs.lstatSync(configPath);
+        const mode = (stats.mode & 0o777).toString(8);
+        if (mode !== '600') {
+          process.stderr.write(`Warning: Config file has permissions ${mode}, expected 600\n`);
+        }
+      } catch (error) {
+        if (!isMissingPathError(error)) throw error;
+      }
     }
-    throw error;
+
+    try {
+      const data = JSON.parse(raw);
+      return ConfigSchema.parse(data);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        const issues = error.issues.map(i => `  - ${i.path.join('.')}: ${i.message}`).join('\n');
+        throw new Error(`Invalid configuration:\n${issues}`);
+      }
+      throw error;
+    }
   }
+
+  // 2. Fall back to env var token
+  const envToken = process.env.EDISCIPLINAS_TOKEN;
+  if (envToken) {
+    const envConfig = {
+      baseUrl: process.env.EDISCIPLINAS_BASE_URL || 'https://edisciplinas.usp.br',
+      token: envToken,
+    };
+    return ConfigSchema.parse(envConfig);
+  }
+
+  // 3. Nothing found
+  throw new Error(
+    `Configuration not found at ${configPath}\n` +
+    'Run: npx edisciplinas-mcp setup'
+  );
 }
 
 /**
@@ -84,37 +365,33 @@ export function loadConfig(): Config {
 export function saveConfig(config: Partial<Config>): void {
   const configPath = getConfigPath();
   const configDir = path.dirname(configPath);
+  assertSafeConfigPath(configPath);
 
-  // Create directory if it doesn't exist
-  if (!fs.existsSync(configDir)) {
-    fs.mkdirSync(configDir, { recursive: true, mode: 0o700 });
-  }
+  const directory = openDirectoryNoFollow(configDir, !hasExplicitConfigPath());
+  if (directory.fd !== undefined) fs.closeSync(directory.fd);
 
   // Load existing config if any
   let existing: Record<string, unknown> = {};
-  if (fs.existsSync(configPath)) {
-    try {
-      existing = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
-    } catch {
-      // Ignore parse errors
-    }
+  try {
+    const raw = readConfigFile(configPath);
+    if (raw !== undefined) existing = JSON.parse(raw);
+  } catch {
+    // Ignore parse errors
   }
 
   // Merge with new values
   const merged = { ...existing, ...config };
   const validated = ConfigSchema.parse(merged);
 
-  // Write with restrictive permissions
-  fs.writeFileSync(configPath, JSON.stringify(validated, null, 2), {
-    mode: 0o600,
-    flag: 'w',
-  });
+  writeConfigFile(configPath, JSON.stringify(validated, null, 2));
 }
 
 /**
  * Check if configuration exists
  */
 export function configExists(): boolean {
+  // Also check env var fallback
+  if (process.env.EDISCIPLINAS_TOKEN) return true;
   return fs.existsSync(getConfigPath());
 }
 
@@ -125,9 +402,9 @@ export function getRedactedConfig(): Record<string, unknown> {
   try {
     const config = loadConfig();
     return {
-      baseUrl: config.baseUrl,
+      baseUrl: redactConfigUrl(config.baseUrl),
       tokenConfigured: true,
-      tokenValid: /^[a-f0-9]{32}$/i.test(config.token),
+      tokenValid: /^[a-z0-9]{32}$/i.test(config.token),
       timeout: config.timeout,
       rateLimit: config.rateLimit,
       maxFileDownloadBytes: config.maxFileDownloadBytes,

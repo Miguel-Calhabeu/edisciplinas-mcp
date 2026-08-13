@@ -29,6 +29,37 @@ function log(msg: string) {
   process.stderr.write(msg + '\n');
 }
 
+function containsTlsCertificateError(value: string): boolean {
+  const normalized = value.replace(/[_-]+/g, ' ');
+  return /certificate|self signed|unable to verify|(?:^|\s)(?:cert|tls|ssl)(?:$|\s)/i.test(normalized);
+}
+
+function hasTlsCertificateError(error: unknown): boolean {
+  const visited = new Set<object>();
+  let current: unknown = error;
+
+  while (current) {
+    if (typeof current === 'string') {
+      return containsTlsCertificateError(current);
+    }
+    if (typeof current !== 'object' || visited.has(current)) {
+      return false;
+    }
+    visited.add(current);
+    const candidate = current as { message?: unknown; code?: unknown; cause?: unknown };
+    const details = [candidate.message, candidate.code]
+      .filter((value): value is string => typeof value === 'string')
+      .join(' ');
+
+    if (containsTlsCertificateError(details)) {
+      return true;
+    }
+    current = candidate.cause;
+  }
+
+  return false;
+}
+
 async function setupCommand() {
   log('=== E-Disciplinas MCP Setup ===\n');
 
@@ -60,7 +91,6 @@ async function setupCommand() {
   try {
     const siteInfo = await client.getSiteInfo();
     log(`✓ Connected to site successfully`);
-    log(`✓ User ID: ${siteInfo.userid}`);
 
     // Check capabilities
     const functions = siteInfo.functions?.map(f => f.name) ?? [];
@@ -82,7 +112,10 @@ async function setupCommand() {
     }
   } catch (error: unknown) {
     log('\n✗ Connection failed');
-    if (error instanceof Error && 'code' in error) {
+    const tlsCertificateError = hasTlsCertificateError(error);
+    if (tlsCertificateError) {
+      log('  Error: TLS certificate validation failed. Check your network and CA configuration.');
+    } else if (error instanceof Error && 'code' in error) {
       const code = (error as { code: string }).code;
       log(`  Error code: ${code}`);
       switch (code) {
@@ -115,6 +148,12 @@ async function setupCommand() {
       log('  Error: Unexpected failure.');
     }
 
+    // Show actual error detail for TLS and network issues
+    if (tlsCertificateError) {
+      log('  Hint: If using a corporate proxy with TLS inspection, set NODE_EXTRA_CA_CERTS to the CA bundle path.');
+      log('  Example: export NODE_EXTRA_CA_CERTS=/path/to/ca-bundle.pem');
+    }
+
     const saveAnyway = await question('\nSave configuration anyway? (y/N): ');
     if (saveAnyway.toLowerCase() !== 'y') {
       rl.close();
@@ -127,12 +166,12 @@ async function setupCommand() {
     saveConfig({ baseUrl, token });
     log(`\n✓ Configuration saved to: ${getConfigPath()}`);
     log('\nYou can now use the MCP server with your preferred client.');
-    log('Example MCP client configuration:');
+    log('\nMCP client configuration example:');
     log(JSON.stringify({
       mcpServers: {
         edisciplinas: {
-          command: 'npm',
-          args: ['exec', '--', 'edisciplinas-mcp'],
+          command: 'npx',
+          args: ['edisciplinas-mcp'],
         }
       }
     }, null, 2));
@@ -151,7 +190,7 @@ async function statusCommand() {
   if (!configExists()) {
     log('✗ Configuration not found');
     log(`  Expected at: ${getConfigPath()}`);
-    log('\nRun: npm exec -- edisciplinas-mcp setup');
+    log('\nRun: npx edisciplinas-mcp setup');
     rl.close();
     process.exit(1);
   }
@@ -200,7 +239,6 @@ async function validateCommand() {
     try {
       const siteInfo = await client.getSiteInfo();
       results.tokenValid = true;
-      results.userId = siteInfo.userid;
       results.functionCount = siteInfo.functions?.length ?? 0;
 
       const functions = siteInfo.functions?.map(f => f.name) ?? [];

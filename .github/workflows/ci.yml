@@ -1,0 +1,104 @@
+# CI: build, test, pack on Node 22/24 across macOS/Linux/Windows
+
+name: CI
+
+on:
+  push:
+    branches: [main, 'fm/**']
+  pull_request:
+    branches: [main]
+
+# Cancel in-progress runs for the same branch
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        node: ['22', '24']
+
+    steps:
+      - name: Checkout
+        # Using stable version tags for official GitHub-maintained actions.
+        # These are well-established, audited, and pinned to major versions.
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js ${{ matrix.node }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Build
+        run: npm run build
+
+      - name: Run tests
+        run: npm test
+
+      - name: Pack dry-run
+        run: npm pack --dry-run
+
+      - name: Tarball install smoke
+        shell: bash
+        run: |
+          set -euo pipefail
+          pack_output="$(mktemp)"
+          npm pack --silent >"$pack_output"
+          tarball="$(tail -n 1 "$pack_output")"
+          tarball_path="$PWD/$tarball"
+          smoke_dir="$(mktemp -d)"
+          trap 'rm -rf "$smoke_dir" "$tarball_path" "$pack_output"' EXIT
+          cd "$smoke_dir"
+          env -u EDISCIPLINAS_CONFIG -u EDISCIPLINAS_TOKEN -u EDISCIPLINAS_BASE_URL npm init -y >/dev/null
+          env -u EDISCIPLINAS_CONFIG -u EDISCIPLINAS_TOKEN -u EDISCIPLINAS_BASE_URL npm install --ignore-scripts --no-audit --no-fund "$tarball_path" >/dev/null
+          test -f node_modules/edisciplinas-mcp/dist/cli.js
+          test -e node_modules/.bin/edisciplinas-mcp
+          env -u EDISCIPLINAS_CONFIG -u EDISCIPLINAS_TOKEN -u EDISCIPLINAS_BASE_URL \
+            npx --no-install edisciplinas-mcp setup </dev/null 2>cli.stderr || true
+          grep -q 'E-Disciplinas MCP Setup' cli.stderr
+
+  secret-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Scan for secrets
+        run: |
+          echo "Scanning for potential secrets in tracked files..."
+          FOUND=0
+
+          if git grep -l -I -i -E '(token|secret|password|api[_-]?key|wstoken)[^[:alnum:]]{0,20}[[:alnum:]]{32}([^[:alnum:]]|$)' -- ':!package-lock.json'; then
+            echo "Potential 32-character credential found in the files above"
+            FOUND=1
+          fi
+
+          if git grep -l -I -E 'https?://[^[:space:]@]+:[^[:space:]@]+@' -- ':!package-lock.json'; then
+            echo "URL with embedded credentials found in the files above"
+            FOUND=1
+          fi
+
+          if git grep -l -I -E '(^|[^[:alnum:]_])(password|secret|api[_-]?key)[[:space:]]*[:=][[:space:]]*["'"'][^"'"']{8,}["'"']' -- ':!package-lock.json'; then
+            echo "Potential hardcoded secret assignment found in the files above"
+            FOUND=1
+          fi
+
+          if [ "$FOUND" = "1" ]; then
+            echo "Potential secrets detected. Review above findings."
+            exit 1
+          fi
+
+          echo "No secrets detected."

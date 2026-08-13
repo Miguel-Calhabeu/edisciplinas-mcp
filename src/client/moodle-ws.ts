@@ -12,6 +12,7 @@
 import { z } from 'zod';
 import * as fs from 'fs';
 import * as path from 'path';
+import * as os from 'os';
 
 /**
  * Moodle sometimes returns `visible` as int (0/1) and sometimes as boolean.
@@ -279,11 +280,94 @@ export class MoodleDownloadError extends Error {
   }
 }
 
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const MAX_REDIRECTS = 5;
+
+function isAllowedOrigin(url: URL, allowedOrigin: URL): boolean {
+  return url.protocol === 'https:' &&
+    url.origin === allowedOrigin.origin &&
+    !url.username &&
+    !url.password;
+}
+
+async function fetchWithValidatedRedirects(
+  url: string,
+  init: RequestInit,
+  allowedOriginValue: string,
+): Promise<Response> {
+  const allowedOrigin = new URL(allowedOriginValue);
+  let currentUrl = new URL(url);
+  let currentInit: RequestInit = { ...init };
+
+  for (let redirectCount = 0; ; redirectCount++) {
+    if (!isAllowedOrigin(currentUrl, allowedOrigin)) {
+      throw new Error(`Redirect to disallowed host or origin: ${currentUrl.origin}`);
+    }
+
+    const response = await fetch(currentUrl.toString(), {
+      ...currentInit,
+      redirect: 'manual',
+    });
+    if (!REDIRECT_STATUSES.has(response.status)) {
+      return response;
+    }
+
+    if (redirectCount >= MAX_REDIRECTS) {
+      throw new Error(`Too many redirects (limit: ${MAX_REDIRECTS})`);
+    }
+
+    const location = response.headers.get('location');
+    if (!location) {
+      throw new Error(`Redirect from ${currentUrl.origin} did not include a location`);
+    }
+
+    let nextUrl: URL;
+    try {
+      nextUrl = new URL(location, currentUrl);
+    } catch {
+      throw new Error('Redirect location is not a valid URL');
+    }
+    if (!isAllowedOrigin(nextUrl, allowedOrigin)) {
+      throw new Error(`Redirect to disallowed host or origin: ${nextUrl.origin}`);
+    }
+
+    const method = (currentInit.method ?? 'GET').toUpperCase();
+    const changesPostToGet = (response.status === 301 || response.status === 302) && method === 'POST';
+    const changesOtherMethodToGet = response.status === 303 && method !== 'GET' && method !== 'HEAD';
+    if (changesPostToGet || changesOtherMethodToGet) {
+      const headers = new Headers(currentInit.headers);
+      headers.delete('content-length');
+      headers.delete('content-type');
+      currentInit = {
+        ...currentInit,
+        method: 'GET',
+        headers,
+        body: undefined,
+      };
+    }
+    currentUrl = nextUrl;
+  }
+}
+
 /**
  * Redact token from any string
  */
 function redactToken(str: string, token: string): string {
-  return str.replace(new RegExp(token, 'g'), '[REDACTED]');
+  return token ? str.split(token).join('[REDACTED]') : str;
+}
+
+function normalizeBaseUrl(baseUrl: string): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(baseUrl);
+  } catch {
+    throw new Error('Moodle base URL must be a valid HTTPS URL');
+  }
+
+  if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.search || parsed.hash) {
+    throw new Error('Moodle base URL must use HTTPS without credentials or query parameters');
+  }
+  return baseUrl.replace(/\/+$/, '');
 }
 
 /**
@@ -311,15 +395,20 @@ function deriveSafeFilename(url: string, contentDisposition?: string | null, ove
     }
   }
 
-  // Sanitize: remove path separators, null bytes, control chars
-  name = name.replace(/[/\\:\x00-\x1f]/g, '_');
+  // Sanitize: remove path separators, null bytes, control chars, Windows reserved chars
+  name = name.replace(/[\\/:<>"|?*\x00-\x1f]/g, '_');
   // Remove traversal sequences
   name = name.replace(/\.\.+/g, '_');
   // Collapse multiple underscores
   name = name.replace(/_+/g, '_').replace(/^_|_$/g, '');
+  name = name.replace(/[ .]+$/g, '');
   // Ensure non-empty
   if (!name || name === '.' || name === '..') {
     name = 'download';
+  }
+  const baseName = name.split('.')[0].replace(/[ .]+$/g, '');
+  if (/^(?:CON|PRN|AUX|NUL|CLOCK\$|COM[1-9]|LPT[1-9])$/i.test(baseName)) {
+    name = `_${name}`;
   }
   // Cap length
   if (name.length > 200) {
@@ -337,15 +426,27 @@ function isAllowedFileUrl(url: string, allowedOrigin: string): boolean {
   try {
     const parsed = new URL(url);
     const origin = new URL(allowedOrigin);
-    // Must be same origin (protocol + host)
-    if (parsed.protocol !== 'https:') return false;
-    if (parsed.hostname !== origin.hostname) return false;
-    // Reject username/password in URL
-    if (parsed.username || parsed.password) return false;
-    return true;
+    return isAllowedOrigin(parsed, origin);
   } catch {
     return false;
   }
+}
+
+/**
+ * Get default download/cache directory (platform-aware).
+ */
+function getDefaultDownloadDir(): string {
+  const platform = process.platform;
+  if (platform === 'win32') {
+    const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+    return path.join(localAppData, 'edisciplinas-mcp', 'downloads');
+  }
+  if (platform === 'darwin') {
+    return path.join(os.homedir(), 'Library', 'Caches', 'edisciplinas-mcp', 'downloads');
+  }
+  // Linux/WSL: respect XDG_CACHE_HOME
+  const xdgCache = process.env.XDG_CACHE_HOME || path.join(os.homedir(), '.cache');
+  return path.join(xdgCache, 'edisciplinas-mcp', 'downloads');
 }
 
 /**
@@ -357,7 +458,7 @@ export class MoodleClient {
 
   constructor(config: MoodleClientConfig) {
     this.config = {
-      baseUrl: config.baseUrl.replace(/\/$/, ''),
+      baseUrl: normalizeBaseUrl(config.baseUrl),
       token: config.token,
       timeout: config.timeout ?? 30000,
       maxRetries: config.maxRetries ?? 2,
@@ -403,14 +504,14 @@ export class MoodleClient {
 
         let response: Response;
         try {
-          response = await fetch(url, {
+          response = await fetchWithValidatedRedirects(url, {
             method: 'POST',
             headers: {
               'Content-Type': 'application/x-www-form-urlencoded',
             },
             body: body.toString(),
             signal: controller.signal,
-          });
+          }, this.config.baseUrl);
         } catch (fetchError) {
           clearTimeout(timeoutId);
           if (fetchError instanceof Error && fetchError.name === 'AbortError') {
@@ -518,17 +619,16 @@ export class MoodleClient {
 
     let response: Response;
     try {
-      response = await fetch(authUrl.toString(), {
+      response = await fetchWithValidatedRedirects(authUrl.toString(), {
         method: 'GET',
         signal: controller.signal,
-        redirect: 'follow',
-      });
+      }, this.config.baseUrl);
     } catch (err) {
       clearTimeout(timeoutId);
       if (err instanceof Error && err.name === 'AbortError') {
         throw new MoodleTimeoutError(`File download timed out after ${this.config.timeout}ms`);
       }
-      throw new MoodleDownloadError(`Network error during download: ${err}`);
+      throw new MoodleDownloadError(redactToken(`Network error during download: ${err}`, this.config.token));
     } finally {
       clearTimeout(timeoutId);
     }
@@ -537,14 +637,10 @@ export class MoodleClient {
     if (response.url) {
       try {
         const finalUrl = new URL(response.url);
-        const allowedHost = new URL(this.config.baseUrl).hostname;
-        if (finalUrl.hostname !== allowedHost) {
+        if (!isAllowedOrigin(finalUrl, new URL(this.config.baseUrl))) {
           throw new MoodleDownloadError(
-            `Redirect to disallowed host: ${finalUrl.hostname}`
+            `Redirect to disallowed host or origin: ${finalUrl.origin}`
           );
-        }
-        if (finalUrl.username || finalUrl.password) {
-          throw new MoodleDownloadError('Redirect URL contains credentials');
         }
       } catch (err) {
         if (err instanceof MoodleDownloadError) throw err;
@@ -572,11 +668,7 @@ export class MoodleClient {
     const filename = deriveSafeFilename(fileUrl, contentDisposition, overrideFilename);
 
     // Determine output directory
-    const outDir = destDir || path.join(
-      process.env.XDG_CACHE_HOME || path.join(process.env.HOME || '/tmp', '.cache'),
-      'edisciplinas-mcp',
-      'downloads'
-    );
+    const outDir = destDir || getDefaultDownloadDir();
 
     // Ensure output directory exists
     fs.mkdirSync(outDir, { recursive: true, mode: 0o700 });
@@ -834,7 +926,7 @@ export class MoodleClient {
     const token = this.config.token;
     return {
       configured: token.length > 0,
-      valid: /^[a-f0-9]{32}$/i.test(token),
+      valid: /^[a-z0-9]{32}$/i.test(token),
     };
   }
 }

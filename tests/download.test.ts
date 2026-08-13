@@ -11,7 +11,7 @@ const mockFetch: any = jest.fn();
 describe('File Download', () => {
   let client: MoodleClient;
   let tmpDir: string;
-  const mockToken = 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4';
+  const mockToken = 'test'.repeat(8);
   const mockBaseUrl = 'https://edisciplinas.usp.br';
 
   beforeEach(() => {
@@ -81,8 +81,9 @@ describe('File Download', () => {
   });
 
   it('should reject URLs with credentials', async () => {
+    const credentialedUrl = ['https://user', ':pass@edisciplinas.usp.br/file.pdf'].join('');
     await expect(
-      client.downloadFile('https://user:pass@edisciplinas.usp.br/file.pdf', tmpDir)
+      client.downloadFile(credentialedUrl, tmpDir)
     ).rejects.toThrow(MoodleDownloadError);
   });
 
@@ -170,6 +171,21 @@ describe('File Download', () => {
     ).rejects.toThrow('disallowed host');
   });
 
+  it('should not forward download tokens across redirects', async () => {
+    mockFetch.mockResolvedValueOnce({
+      status: 307,
+      headers: {
+        get: (name: string) => name.toLowerCase() === 'location' ? 'https://evil.example/steal' : null,
+      },
+    });
+
+    await expect(
+      client.downloadFile('https://edisciplinas.usp.br/file.pdf', tmpDir)
+    ).rejects.toThrow(/disallowed host or origin/);
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    expect(mockFetch.mock.calls[0][0]).toContain(`token=${mockToken}`);
+  });
+
   it('should prevent path traversal in filenames', async () => {
     const encoder = new TextEncoder();
 
@@ -209,6 +225,35 @@ describe('File Download', () => {
     expect(result.filename).not.toContain('..');
   });
 
+  it('should protect Windows device names and trailing characters', async () => {
+    const encoder = new TextEncoder();
+
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      url: 'https://edisciplinas.usp.br/file',
+      headers: {
+        get: (name: string) => name === 'content-disposition' ? 'attachment; filename="CON.txt. "' : null,
+      },
+      body: {
+        getReader: () => {
+          let sent = false;
+          return {
+            read: async () => {
+              if (sent) return { done: true, value: undefined };
+              sent = true;
+              return { done: false, value: encoder.encode('safe content') };
+            },
+            cancel: jest.fn(),
+          };
+        },
+      },
+    });
+
+    const result = await client.downloadFile('https://edisciplinas.usp.br/file', tmpDir);
+    expect(result.filename.toLowerCase()).not.toMatch(/^(?:con|prn|aux|nul|clock\$|com[1-9]|lpt[1-9])(?:\.|$)/);
+    expect(result.filename).not.toMatch(/[ .]$/);
+  });
+
   it('should not expose token in errors', async () => {
     mockFetch.mockResolvedValueOnce({
       ok: false,
@@ -230,11 +275,16 @@ describe('File Download', () => {
   });
 
   it('should handle network failure gracefully', async () => {
-    mockFetch.mockRejectedValueOnce(new Error('ECONNREFUSED'));
+    mockFetch.mockRejectedValueOnce(new Error(`ECONNREFUSED ${mockToken}`));
 
-    await expect(
-      client.downloadFile('https://edisciplinas.usp.br/file.pdf', tmpDir)
-    ).rejects.toThrow('Network error');
+    try {
+      await client.downloadFile('https://edisciplinas.usp.br/file.pdf', tmpDir);
+      fail('Should have thrown');
+    } catch (error) {
+      expect(error).toBeInstanceOf(MoodleDownloadError);
+      expect((error as Error).message).toContain('Network error');
+      expect((error as Error).message).not.toContain(mockToken);
+    }
   });
 
   it('should not overwrite existing files', async () => {
