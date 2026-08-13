@@ -137,12 +137,11 @@ export function registerTools(server: McpServer, client: MoodleClient): void {
 
   // Tool: edisciplinas_diagnose
   server.registerTool('edisciplinas_diagnose', {
-    description: 'Diagnostic tool to verify E-Disciplinas connection and capabilities. Shows connection status, user info, and available functions. Never exposes tokens.',
+    description: 'Diagnostic tool to verify E-Disciplinas connection and capabilities. Shows connection status and capability counts. Never exposes tokens or identity.',
   }, async () => {
       try {
         const siteInfo = await client.getSiteInfo();
         const tokenInfo = client.getTokenInfo();
-
         const functionNames = siteInfo.functions?.map(f => f.name) ?? [];
 
         return {
@@ -155,16 +154,6 @@ export function registerTools(server: McpServer, client: MoodleClient): void {
                 tokenConfigured: tokenInfo.configured,
                 tokenValid: tokenInfo.valid,
               },
-              user: {
-                id: siteInfo.userid,
-                username: siteInfo.username,
-                fullname: siteInfo.fullname,
-                email: siteInfo.email ? `${siteInfo.email.slice(0, 3)}...` : null,
-              },
-              site: {
-                url: siteInfo.siteurl,
-                lang: siteInfo.lang,
-              },
               capabilities: {
                 total: functionNames.length,
                 hasContents: functionNames.includes('core_course_get_contents'),
@@ -173,7 +162,6 @@ export function registerTools(server: McpServer, client: MoodleClient): void {
                 hasLabels: functionNames.includes('mod_label_get_labels_by_courses'),
                 hasCourseSearch: functionNames.includes('core_course_search_courses'),
               },
-              functionList: functionNames,
             }, null, 2)
           }],
         };
@@ -224,7 +212,7 @@ export function registerTools(server: McpServer, client: MoodleClient): void {
                 total: courses.length,
                 offset,
                 limit,
-                nextOffset: result.nextoffset,
+                nextOffset: result.nextoffset != null && result.nextoffset > offset + courses.length ? null : result.nextoffset,
               },
               sourceUrl: `${client.getBaseUrl()}/my/courses.php`,
             }, null, 2)

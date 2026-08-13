@@ -277,6 +277,134 @@ describe('MoodleClient', () => {
       expect(result[0].modules![1].visible).toBe(false);
       expect(result[0].modules![1].visibleoncoursepage).toBe(false);
     });
+
+    it('should accept production-shaped sections with omitted course field', async () => {
+      // Real Moodle core_course_get_contents omits `course` from section objects.
+      const mockSections = [
+        {
+          id: 1,
+          // course omitted - production does not return it
+          section: 0,
+          name: 'Geral',
+          visible: 1,
+          modules: [],
+        },
+        {
+          id: 2,
+          // course omitted
+          section: 1,
+          name: 'Semana 1',
+          visible: true,
+          modules: [],
+        },
+      ];
+
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () => mockSections,
+      });
+
+      const result = await client.getCourseContents(100);
+      expect(result).toHaveLength(2);
+      expect(result[0].course).toBeUndefined();
+      expect(result[1].course).toBeUndefined();
+    });
+
+    it('should accept null afterlink in modules', async () => {
+      // Production returns afterlink: null for some modules.
+      const mockSections = [
+        {
+          id: 1,
+          course: 100,
+          section: 0,
+          name: 'Geral',
+          visible: 1,
+          modules: [
+            {
+              id: 501,
+              name: 'Avisos',
+              instance: 1,
+              contextid: 200,
+              modicon: 'icon',
+              modname: 'forum',
+              modplural: 'Forums',
+              visible: 1,
+              uservisible: true,
+              afterlink: null,
+              contents: [],
+            },
+          ],
+        },
+      ];
+
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () => mockSections,
+      });
+
+      const result = await client.getCourseContents(100);
+      expect(result[0].modules![0].afterlink).toBeNull();
+    });
+
+    it('should accept null content metadata fields', async () => {
+      // Production returns null for filepath, timecreated, sortorder, userid, author, license.
+      const mockSections = [
+        {
+          id: 1,
+          course: 100,
+          section: 0,
+          name: 'Geral',
+          visible: 1,
+          modules: [
+            {
+              id: 501,
+              name: 'Plano',
+              instance: 1,
+              contextid: 200,
+              modicon: 'icon',
+              modname: 'resource',
+              modplural: 'Files',
+              visible: 1,
+              uservisible: true,
+              contents: [
+                {
+                  type: 'file',
+                  filename: 'plano.pdf',
+                  filepath: null,
+                  filesize: 1024,
+                  fileurl: 'https://edisciplinas.usp.br/webservice/pluginfile.php/123/resource/content/1/plano.pdf',
+                  timecreated: null,
+                  timemodified: 1700000000,
+                  sortorder: null,
+                  mimetype: 'application/pdf',
+                  userid: null,
+                  author: null,
+                  license: null,
+                },
+              ],
+            },
+          ],
+        },
+      ];
+
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () => mockSections,
+      });
+
+      const result = await client.getCourseContents(100);
+      const contents = result[0].modules![0].contents!;
+      expect(contents).toHaveLength(1);
+      expect(contents[0].filepath).toBeNull();
+      expect(contents[0].timecreated).toBeNull();
+      expect(contents[0].sortorder).toBeNull();
+      expect(contents[0].userid).toBeNull();
+      expect(contents[0].author).toBeNull();
+      expect(contents[0].license).toBeNull();
+      // Non-null fields should still work
+      expect(contents[0].filename).toBe('plano.pdf');
+      expect(contents[0].timemodified).toBe(1700000000);
+    });
   });
 
   describe('security', () => {
@@ -482,6 +610,34 @@ describe('MoodleClient', () => {
       const result = await client.getLabelsByCourses([50]);
       expect(result.labels).toHaveLength(1);
       expect(result.labels[0].visible).toBe(false);
+    });
+  });
+
+  describe('pagination', () => {
+    it('should accept nextoffset from API', async () => {
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          courses: [{ id: 1, shortname: 'C1', fullname: 'Course 1', visible: 1 }],
+          nextoffset: 1,
+        }),
+      });
+
+      const result = await client.getEnrolledCourses('inprogress', 50, 0);
+      expect(result.nextoffset).toBe(1);
+    });
+
+    it('should accept null nextoffset when no more results', async () => {
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          courses: [{ id: 1, shortname: 'C1', fullname: 'Course 1', visible: 1 }],
+          nextoffset: null,
+        }),
+      });
+
+      const result = await client.getEnrolledCourses('inprogress', 50, 0);
+      expect(result.nextoffset).toBeNull();
     });
   });
 });

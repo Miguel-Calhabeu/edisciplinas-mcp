@@ -245,4 +245,32 @@ describe('Tool Output Sanitization', () => {
       expect(result.courses[3].visible).toBe(0);      // number passes through
     });
   });
+
+  describe('Pagination nextoffset normalization', () => {
+    it('should pass through API nextoffset', async () => {
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          courses: [{ id: 1, shortname: 'C1', fullname: 'Course 1', visible: 1 }],
+          nextoffset: 1,
+        }),
+      });
+
+      const result = await client.getEnrolledCourses('inprogress', 50, 0);
+      expect(result.nextoffset).toBe(1);
+    });
+
+    it('should pass through null nextoffset', async () => {
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          courses: [{ id: 1, shortname: 'C1', fullname: 'Course 1', visible: 1 }],
+          nextoffset: null,
+        }),
+      });
+
+      const result = await client.getEnrolledCourses('inprogress', 50, 0);
+      expect(result.nextoffset).toBeNull();
+    });
+  });
 });
