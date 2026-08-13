@@ -2,11 +2,12 @@
 
 /**
  * E-Disciplinas MCP Server
- * 
+ *
  * Local MCP server for reading E-Disciplinas course content
  * via Moodle Web Services API.
- * 
- * Security: Token never exposed in logs or model output.
+ *
+ * Security: Token never exposed in logs, diagnostics, or model output.
+ * All diagnostic output uses stderr; stdout is reserved for MCP protocol.
  */
 
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -18,9 +19,9 @@ import { registerTools } from './tools/index.js';
 async function main() {
   // Check if config exists
   if (!configExists()) {
-    console.error(`Configuration not found at ${getConfigPath()}`);
-    console.error('Run setup first:');
-    console.error('  npx edisciplinas-mcp setup');
+    process.stderr.write(`Configuration not found at ${getConfigPath()}\n`);
+    process.stderr.write('Run setup first:\n');
+    process.stderr.write('  npx edisciplinas-mcp setup\n');
     process.exit(1);
   }
 
@@ -29,7 +30,7 @@ async function main() {
   try {
     config = loadConfig();
   } catch (error) {
-    console.error('Failed to load configuration:', error);
+    process.stderr.write(`Failed to load configuration: ${error}\n`);
     process.exit(1);
   }
 
@@ -40,14 +41,15 @@ async function main() {
     timeout: config.timeout,
     connectTimeout: config.connectTimeout,
     rateLimit: config.rateLimit,
+    maxFileDownloadBytes: config.maxFileDownloadBytes,
   });
 
   // Test connection (optional - don't fail if offline)
   try {
-    const siteInfo = await client.getSiteInfo();
-    console.error(`Connected to ${siteInfo.siteurl} as ${siteInfo.username}`);
+    await client.getSiteInfo();
+    process.stderr.write('Connected to Moodle\n');
   } catch (error) {
-    console.error('Warning: Could not verify connection:', error);
+    process.stderr.write(`Warning: Could not verify connection: ${error}\n`);
     // Continue anyway - tools will show proper errors
   }
 
@@ -64,22 +66,22 @@ async function main() {
   const transport = new StdioServerTransport();
   await server.connect(transport);
 
-  console.error('E-Disciplinas MCP server running');
+  process.stderr.write('E-Disciplinas MCP server running\n');
 }
 
-// Handle errors
+// Handle errors - all to stderr
 process.on('uncaughtException', (error) => {
-  console.error('Uncaught exception:', error);
+  process.stderr.write(`Uncaught exception: ${error}\n`);
   process.exit(1);
 });
 
 process.on('unhandledRejection', (error) => {
-  console.error('Unhandled rejection:', error);
+  process.stderr.write(`Unhandled rejection: ${error}\n`);
   process.exit(1);
 });
 
 // Run
 main().catch((error) => {
-  console.error('Failed to start server:', error);
+  process.stderr.write(`Failed to start server: ${error}\n`);
   process.exit(1);
 });

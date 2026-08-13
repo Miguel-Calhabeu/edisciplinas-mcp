@@ -1,14 +1,17 @@
 /**
  * Moodle Web Services client for E-Disciplinas MCP
- * 
+ *
  * Handles authenticated requests to Moodle WS API with:
  * - Bounded timeouts (connect + total)
  * - Rate limiting
  * - Typed error handling
  * - Secret redaction in logs/errors
+ * - Safe file download with streaming cap
  */
 
 import { z } from 'zod';
+import * as fs from 'fs';
+import * as path from 'path';
 
 // Moodle WS response schemas
 const MoodleErrorSchema = z.object({
@@ -194,12 +197,37 @@ const MoodleResourceSchema = z.object({
   warnings: z.array(z.unknown()).optional(),
 });
 
+const MoodleLabelSchema = z.object({
+  labels: z.array(z.object({
+    id: z.number(),
+    coursemodule: z.number(),
+    course: z.number(),
+    name: z.string(),
+    intro: z.string().optional(),
+    introformat: z.number().optional(),
+    introfiles: z.array(z.object({
+      filename: z.string(),
+      filepath: z.string(),
+      filesize: z.number(),
+      fileurl: z.string(),
+      timemodified: z.number(),
+      mimetype: z.string().optional(),
+    })).optional(),
+    section: z.number().optional(),
+    visible: z.number().optional(),
+    groupmode: z.number().optional(),
+    groupingid: z.number().optional(),
+  })),
+  warnings: z.array(z.unknown()).optional(),
+});
+
 // Export types
 export type MoodleSiteInfo = z.infer<typeof MoodleSiteInfoSchema>;
 export type MoodleCourse = z.infer<typeof MoodleCourseSchema>;
 export type MoodleSection = z.infer<typeof MoodleSectionSchema>;
 export type MoodlePage = z.infer<typeof MoodlePageSchema>;
 export type MoodleResource = z.infer<typeof MoodleResourceSchema>;
+export type MoodleLabel = z.infer<typeof MoodleLabelSchema>;
 
 // Client configuration
 export interface MoodleClientConfig {
@@ -209,6 +237,7 @@ export interface MoodleClientConfig {
   connectTimeout?: number; // ms
   maxRetries?: number;
   rateLimit?: number; // ms between requests
+  maxFileDownloadBytes?: number;
 }
 
 // Custom error classes
@@ -237,11 +266,80 @@ export class MoodleTimeoutError extends Error {
   }
 }
 
+export class MoodleDownloadError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'MoodleDownloadError';
+  }
+}
+
 /**
  * Redact token from any string
  */
 function redactToken(str: string, token: string): string {
   return str.replace(new RegExp(token, 'g'), '[REDACTED]');
+}
+
+/**
+ * Derive safe filename from URL or content-disposition
+ */
+function deriveSafeFilename(url: string, contentDisposition?: string | null, override?: string): string {
+  let name = override || '';
+
+  // Try content-disposition first
+  if (!name && contentDisposition) {
+    const match = contentDisposition.match(/filename\*?=(?:UTF-8''|")?([^";]+)/i);
+    if (match) {
+      name = decodeURIComponent(match[1].trim());
+    }
+  }
+
+  // Fall back to URL path
+  if (!name) {
+    try {
+      const urlPath = new URL(url).pathname;
+      const segments = urlPath.split('/').filter(Boolean);
+      name = segments[segments.length - 1] || 'download';
+    } catch {
+      name = 'download';
+    }
+  }
+
+  // Sanitize: remove path separators, null bytes, control chars
+  name = name.replace(/[/\\:\x00-\x1f]/g, '_');
+  // Remove traversal sequences
+  name = name.replace(/\.\.+/g, '_');
+  // Collapse multiple underscores
+  name = name.replace(/_+/g, '_').replace(/^_|_$/g, '');
+  // Ensure non-empty
+  if (!name || name === '.' || name === '..') {
+    name = 'download';
+  }
+  // Cap length
+  if (name.length > 200) {
+    const ext = name.lastIndexOf('.') > 0 ? name.slice(name.lastIndexOf('.')) : '';
+    name = name.slice(0, 200 - ext.length) + ext;
+  }
+
+  return name;
+}
+
+/**
+ * Check if a URL is within allowed Moodle origin and pluginfile path
+ */
+function isAllowedFileUrl(url: string, allowedOrigin: string): boolean {
+  try {
+    const parsed = new URL(url);
+    const origin = new URL(allowedOrigin);
+    // Must be same origin (protocol + host)
+    if (parsed.protocol !== 'https:') return false;
+    if (parsed.hostname !== origin.hostname) return false;
+    // Reject username/password in URL
+    if (parsed.username || parsed.password) return false;
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -259,13 +357,14 @@ export class MoodleClient {
       connectTimeout: config.connectTimeout ?? 10000,
       maxRetries: config.maxRetries ?? 2,
       rateLimit: config.rateLimit ?? 1000,
+      maxFileDownloadBytes: config.maxFileDownloadBytes ?? 50 * 1024 * 1024,
     };
   }
 
   /**
    * Make a WS request with retry and rate limiting
    */
-  private async request<T>(
+  async request<T>(
     wsfunction: string,
     params: Record<string, unknown> = {},
     schema: z.ZodType<T>
@@ -274,7 +373,7 @@ export class MoodleClient {
     const now = Date.now();
     const timeSinceLastRequest = now - this.lastRequestTime;
     if (timeSinceLastRequest < this.config.rateLimit) {
-      await new Promise(resolve => 
+      await new Promise(resolve =>
         setTimeout(resolve, this.config.rateLimit - timeSinceLastRequest)
       );
     }
@@ -291,7 +390,7 @@ export class MoodleClient {
     });
 
     let lastError: Error | null = null;
-    
+
     for (let attempt = 0; attempt <= this.config.maxRetries; attempt++) {
       try {
         const controller = new AbortController();
@@ -349,7 +448,7 @@ export class MoodleClient {
 
       } catch (error) {
         lastError = error as Error;
-        
+
         // Don't retry auth errors or validation errors
         if (error instanceof MoodleAuthError || error instanceof z.ZodError) {
           throw error;
@@ -361,12 +460,12 @@ export class MoodleClient {
         }
 
         // Only retry on timeout/network errors
-        if (error instanceof Error && 
-            (error.name === 'AbortError' || 
+        if (error instanceof Error &&
+            (error.name === 'AbortError' ||
              error.message.includes('ECONNREFUSED') ||
              error.message.includes('ETIMEDOUT'))) {
           // Exponential backoff
-          await new Promise(resolve => 
+          await new Promise(resolve =>
             setTimeout(resolve, Math.pow(2, attempt) * 1000)
           );
           continue;
@@ -387,6 +486,156 @@ export class MoodleClient {
       throw lastError;
     }
     throw new Error('Unknown error after retries');
+  }
+
+  /**
+   * Download a file from Moodle with streaming cap, origin enforcement,
+   * and safe filename derivation. Returns download metadata.
+   */
+  async downloadFile(
+    fileUrl: string,
+    destDir?: string,
+    overrideFilename?: string
+  ): Promise<{ filename: string; filepath: string; size: number; mimetype: string | null }> {
+    // Validate URL is from allowed origin
+    if (!isAllowedFileUrl(fileUrl, this.config.baseUrl)) {
+      throw new MoodleDownloadError(
+        'File URL must be from configured Moodle HTTPS origin and must not contain credentials'
+      );
+    }
+
+    // Build authenticated URL with token in query param
+    const authUrl = new URL(fileUrl);
+    authUrl.searchParams.set('token', this.config.token);
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), this.config.timeout);
+
+    let response: Response;
+    try {
+      response = await fetch(authUrl.toString(), {
+        method: 'GET',
+        signal: controller.signal,
+        redirect: 'follow',
+      });
+    } catch (err) {
+      clearTimeout(timeoutId);
+      if (err instanceof Error && err.name === 'AbortError') {
+        throw new MoodleTimeoutError(`File download timed out after ${this.config.timeout}ms`);
+      }
+      throw new MoodleDownloadError(`Network error during download: ${err}`);
+    } finally {
+      clearTimeout(timeoutId);
+    }
+
+    // Verify final redirect URL is still on allowed origin
+    if (response.url) {
+      try {
+        const finalUrl = new URL(response.url);
+        const allowedHost = new URL(this.config.baseUrl).hostname;
+        if (finalUrl.hostname !== allowedHost) {
+          throw new MoodleDownloadError(
+            `Redirect to disallowed host: ${finalUrl.hostname}`
+          );
+        }
+        if (finalUrl.username || finalUrl.password) {
+          throw new MoodleDownloadError('Redirect URL contains credentials');
+        }
+      } catch (err) {
+        if (err instanceof MoodleDownloadError) throw err;
+        // URL parse failed on response.url - not critical, proceed
+      }
+    }
+
+    if (!response.ok) {
+      throw new MoodleDownloadError(`HTTP ${response.status}: ${response.statusText}`);
+    }
+
+    // Check content-length against cap
+    const contentLength = response.headers.get('content-length');
+    if (contentLength) {
+      const size = parseInt(contentLength, 10);
+      if (size > this.config.maxFileDownloadBytes) {
+        throw new MoodleDownloadError(
+          `File too large: ${size} bytes exceeds limit of ${this.config.maxFileDownloadBytes} bytes`
+        );
+      }
+    }
+
+    const mimetype = response.headers.get('content-type');
+    const contentDisposition = response.headers.get('content-disposition');
+    const filename = deriveSafeFilename(fileUrl, contentDisposition, overrideFilename);
+
+    // Determine output directory
+    const outDir = destDir || path.join(
+      process.env.XDG_CACHE_HOME || path.join(process.env.HOME || '/tmp', '.cache'),
+      'edisciplinas-mcp',
+      'downloads'
+    );
+
+    // Ensure output directory exists
+    fs.mkdirSync(outDir, { recursive: true, mode: 0o700 });
+
+    const filepath = path.join(outDir, filename);
+
+    // Prevent traversal: resolved path must be inside outDir
+    const resolved = path.resolve(filepath);
+    if (!resolved.startsWith(path.resolve(outDir) + path.sep) && resolved !== path.resolve(outDir)) {
+      throw new MoodleDownloadError('Path traversal detected in filename');
+    }
+
+    // Prevent overwrite of existing files by appending suffix
+    let finalPath = filepath;
+    if (fs.existsSync(finalPath)) {
+      const ext = path.extname(filename);
+      const base = path.basename(filename, ext);
+      let counter = 1;
+      while (fs.existsSync(finalPath) && counter < 1000) {
+        finalPath = path.join(outDir, `${base}_${counter}${ext}`);
+        counter++;
+      }
+    }
+
+    // Stream with byte cap
+    const body = response.body;
+    if (!body) {
+      throw new MoodleDownloadError('Response body is null');
+    }
+
+    const reader = body.getReader();
+    const chunks: Uint8Array[] = [];
+    let totalBytes = 0;
+
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) {
+          totalBytes += value.length;
+          if (totalBytes > this.config.maxFileDownloadBytes) {
+            reader.cancel();
+            throw new MoodleDownloadError(
+              `Download exceeded size limit of ${this.config.maxFileDownloadBytes} bytes`
+            );
+          }
+          chunks.push(value);
+        }
+      }
+    } catch (err) {
+      reader.cancel();
+      throw err;
+    }
+
+    // Write to file
+    const buffer = Buffer.concat(chunks.map(c => Buffer.from(c)));
+    fs.writeFileSync(finalPath, buffer, { mode: 0o600 });
+
+    return {
+      filename: path.basename(finalPath),
+      filepath: finalPath,
+      size: totalBytes,
+      mimetype: mimetype,
+    };
   }
 
   /**
@@ -459,6 +708,36 @@ export class MoodleClient {
       'mod_resource_get_resources_by_courses',
       params,
       MoodleResourceSchema
+    );
+  }
+
+  /**
+   * Get labels from courses (for label module type intro/embedded files)
+   */
+  async getLabelsByCourses(courseIds: number[]): Promise<MoodleLabel> {
+    const params: Record<string, unknown> = {};
+    courseIds.forEach((id, i) => {
+      params[`courseids[${i}]`] = id;
+    });
+    return this.request(
+      'mod_label_get_labels_by_courses',
+      params,
+      MoodleLabelSchema
+    );
+  }
+
+  /**
+   * Search courses (requires core_course_search_courses capability)
+   */
+  async searchCourses(query: string, limit = 20): Promise<{ courses: MoodleCourse[] }> {
+    const schema = z.object({
+      courses: z.array(MoodleCourseSchema),
+      warnings: z.array(z.unknown()).optional(),
+    });
+    return this.request(
+      'core_course_search_courses',
+      { criterianame: 'search', criteriavalue: query, limitnum: limit },
+      schema
     );
   }
 
@@ -536,22 +815,20 @@ export class MoodleClient {
   }
 
   /**
-   * Get base URL for file downloads
+   * Get base URL (never expose token)
    */
   getBaseUrl(): string {
     return this.config.baseUrl;
   }
 
   /**
-   * Get redacted token info for diagnostics
+   * Get token diagnostic info (no token exposed)
    */
-  getTokenInfo(): { configured: boolean; preview: string } {
+  getTokenInfo(): { configured: boolean; valid: boolean } {
     const token = this.config.token;
     return {
       configured: token.length > 0,
-      preview: token.length > 8 
-        ? `${token.slice(0, 4)}...${token.slice(-4)}`
-        : '[SHORT]',
+      valid: /^[a-f0-9]{32}$/i.test(token),
     };
   }
 }

@@ -1,11 +1,13 @@
 /**
  * HTML sanitization for agent consumption
- * 
+ *
  * Converts HTML to clean, readable text while:
  * - Stripping dangerous elements (script, style, iframe, etc.)
  * - Preserving structure (headings, lists, tables, links)
  * - Treating content as untrusted data
  * - Never executing embedded instructions
+ * - Using structural stack for proper nesting
+ * - Preserving provenance and safe links
  */
 
 // Elements to completely remove (with content)
@@ -13,7 +15,7 @@ const REMOVE_ELEMENTS = new Set([
   'script', 'style', 'iframe', 'object', 'embed', 'applet',
   'form', 'input', 'textarea', 'select', 'button',
   'noscript', 'noembed', 'noframes',
-  'svg', 'math', 'canvas',
+  'svg', 'math', 'canvas', 'base',
 ]);
 
 // Elements that should have their content preserved
@@ -21,14 +23,6 @@ const PRESERVE_CONTENT_ELEMENTS = new Set([
   'div', 'span', 'p', 'section', 'article', 'main', 'aside',
   'header', 'footer', 'nav', 'figure', 'figcaption',
   'blockquote', 'pre', 'code',
-]);
-
-// Inline elements (don't add newlines)
-const INLINE_ELEMENTS = new Set([
-  'a', 'abbr', 'acronym', 'b', 'bdo', 'big', 'br', 'cite',
-  'code', 'dfn', 'em', 'i', 'img', 'input', 'kbd', 'label',
-  'map', 'object', 'output', 'q', 'samp', 'select', 'small',
-  'span', 'strong', 'sub', 'sup', 'textarea', 'tt', 'u', 'var',
 ]);
 
 // URL allowlist for links and images
@@ -49,24 +43,31 @@ export function isUrlAllowed(url: string): boolean {
 }
 
 /**
- * Extract text from HTML with structure preservation
+ * Extract href attribute from tag string
+ */
+function getAttr(tag: string, name: string): string | null {
+  // Match name="value" or name='value' (case-insensitive)
+  const match = tag.match(new RegExp(`\\b${name}\\s*=\\s*["']([^"']*)["']`, 'i'));
+  return match ? match[1] : null;
+}
+
+/**
+ * Extract text from HTML with structure preservation using a structural stack
+ * for proper nesting of anchors and other elements.
  */
 export function sanitizeHtml(html: string): string {
   if (!html) return '';
 
-  // State tracking
   const result: string[] = [];
   let currentLine = '';
   let inRemoveElement = false;
   let removeDepth = 0;
-  let listType: 'ul' | 'ol' | null = null;
-  let listIndex = 0;
-  let inTable = false;
   let inPre = false;
-  let inHeading = false;
-  let headingLevel = 0;
 
-  // Simple HTML tokenizer (not a full parser, but handles common Moodle HTML)
+  // Structural stack for proper nesting
+  const stack: Array<{ tag: string; href?: string }> = [];
+
+  // Simple HTML tokenizer
   const tagPattern = /<\/?([a-zA-Z][a-zA-Z0-9]*)[^>]*\/?>/g;
   const entityPattern = /&(amp|lt|gt|quot|apos|#\d+|#x[\da-f]+);/gi;
 
@@ -80,7 +81,6 @@ export function sanitizeHtml(html: string): string {
         case 'quot': return '"';
         case 'apos': return "'";
         default: {
-          // Numeric entities
           const num = entity.startsWith('x')
             ? parseInt(entity.slice(1), 16)
             : parseInt(entity, 10);
@@ -90,10 +90,11 @@ export function sanitizeHtml(html: string): string {
     });
   }
 
-  // Extract attribute value
-  function getAttr(tag: string, name: string): string | null {
-    const match = tag.match(new RegExp(`${name}\\s*=\\s*["']([^"']*)["']`));
-    return match ? match[1] : null;
+  function flushLine() {
+    if (currentLine.trim()) {
+      result.push(currentLine.trim());
+    }
+    currentLine = '';
   }
 
   // Process the HTML
@@ -108,7 +109,6 @@ export function sanitizeHtml(html: string): string {
       if (inPre) {
         currentLine += decoded;
       } else {
-        // Collapse whitespace
         const collapsed = decoded.replace(/\s+/g, ' ');
         if (collapsed.trim()) {
           currentLine += collapsed;
@@ -120,7 +120,7 @@ export function sanitizeHtml(html: string): string {
     const fullTag = match[0];
     const tagName = match[1].toLowerCase();
     const isClosing = fullTag.startsWith('</');
-    const isSelfClosing = fullTag.endsWith('/>') || 
+    const isSelfClosing = fullTag.endsWith('/>') ||
       ['br', 'hr', 'img', 'input', 'meta', 'link'].includes(tagName);
 
     // Handle remove elements
@@ -143,18 +143,12 @@ export function sanitizeHtml(html: string): string {
     // Process tags
     switch (tagName) {
       case 'br':
-        if (currentLine.trim()) {
-          result.push(currentLine.trim());
-        }
-        currentLine = '';
+        flushLine();
         break;
 
       case 'hr':
-        if (currentLine.trim()) {
-          result.push(currentLine.trim());
-        }
+        flushLine();
         result.push('---');
-        currentLine = '';
         break;
 
       case 'img': {
@@ -169,20 +163,22 @@ export function sanitizeHtml(html: string): string {
       case 'a': {
         if (!isClosing) {
           const href = getAttr(fullTag, 'href');
+          // Push onto stack
+          stack.push({ tag: 'a', href: href || undefined });
           if (href && isUrlAllowed(href)) {
-            // We'll add the link after processing the content
             currentLine += '[';
           }
         } else {
-          // Closing anchor - we'll add the URL after
-          const hrefMatch = html.slice(
-            Math.max(0, match.index - 500),
-            match.index
-          ).match(/href\s*=\s*["']([^"']*)["']/);
-          if (hrefMatch && isUrlAllowed(hrefMatch[1])) {
-            currentLine += `](${hrefMatch[1]})`;
+          // Pop from stack and close
+          const entry = stack.pop();
+          if (entry?.tag === 'a' && entry.href && isUrlAllowed(entry.href)) {
+            currentLine += `](${entry.href})`;
           } else {
-            currentLine += ']';
+            // If no valid href, just close the bracket or do nothing
+            if (currentLine.endsWith('[')) {
+              // Remove the opening bracket if no content
+              currentLine = currentLine.slice(0, -1);
+            }
           }
         }
         break;
@@ -196,19 +192,13 @@ export function sanitizeHtml(html: string): string {
       case 'h6':
         if (isClosing) {
           if (currentLine.trim()) {
-            const prefix = '#'.repeat(headingLevel);
+            const level = parseInt(tagName[1]);
+            const prefix = '#'.repeat(level);
             result.push(`${prefix} ${currentLine.trim()}`);
           }
           currentLine = '';
-          inHeading = false;
-          headingLevel = 0;
         } else {
-          if (currentLine.trim()) {
-            result.push(currentLine.trim());
-          }
-          currentLine = '';
-          inHeading = true;
-          headingLevel = parseInt(tagName[1]);
+          flushLine();
         }
         break;
 
@@ -216,83 +206,65 @@ export function sanitizeHtml(html: string): string {
       case 'div':
       case 'section':
       case 'article':
-        if (isClosing) {
-          if (currentLine.trim()) {
-            result.push(currentLine.trim());
-          }
-          currentLine = '';
-        } else {
-          if (currentLine.trim()) {
-            result.push(currentLine.trim());
-          }
-          currentLine = '';
+        if (isClosing || !isSelfClosing) {
+          flushLine();
         }
         break;
 
       case 'ul':
         if (isClosing) {
-          listType = null;
-          if (currentLine.trim()) {
-            result.push(currentLine.trim());
-          }
-          currentLine = '';
+          flushLine();
+          stack.pop();
         } else {
-          listType = 'ul';
-          listIndex = 0;
+          stack.push({ tag: 'ul' });
         }
         break;
 
       case 'ol':
         if (isClosing) {
-          listType = null;
-          if (currentLine.trim()) {
-            result.push(currentLine.trim());
-          }
-          currentLine = '';
+          flushLine();
+          stack.pop();
         } else {
-          listType = 'ol';
-          listIndex = 0;
+          stack.push({ tag: 'ol' });
         }
         break;
 
-      case 'li':
+      case 'li': {
         if (isClosing) {
-          if (currentLine.trim()) {
-            result.push(currentLine.trim());
-          }
-          currentLine = '';
+          flushLine();
         } else {
-          if (currentLine.trim()) {
-            result.push(currentLine.trim());
+          flushLine();
+          // Find enclosing list type and track index
+          const enclosingList = [...stack].reverse().find(s => s.tag === 'ul' || s.tag === 'ol');
+          const listType = enclosingList?.tag || 'ul';
+          if (listType === 'ol') {
+            // Track ordered list index via stack entry
+            if (enclosingList && !('listIndex' in enclosingList)) {
+              (enclosingList as any).listIndex = 0;
+            }
+            if (enclosingList) {
+              (enclosingList as any).listIndex = ((enclosingList as any).listIndex || 0) + 1;
+            }
+            const idx = (enclosingList as any)?.listIndex || 1;
+            currentLine = `  ${idx}. `;
+          } else {
+            currentLine = '  - ';
           }
-          listIndex++;
-          const bullet = listType === 'ol' ? `${listIndex}. ` : '- ';
-          currentLine = `  ${bullet}`;
         }
         break;
+      }
 
       case 'table':
         if (isClosing) {
-          inTable = false;
-          if (currentLine.trim()) {
-            result.push(currentLine.trim());
-          }
-          currentLine = '';
-        } else {
-          inTable = true;
+          flushLine();
         }
         break;
 
       case 'tr':
         if (isClosing) {
-          if (currentLine.trim()) {
-            result.push(currentLine.trim());
-          }
-          currentLine = '';
+          flushLine();
         } else {
-          if (currentLine.trim()) {
-            result.push(currentLine.trim());
-          }
+          flushLine();
           currentLine = '| ';
         }
         break;
@@ -312,10 +284,7 @@ export function sanitizeHtml(html: string): string {
           }
           currentLine = '';
         } else {
-          if (currentLine.trim()) {
-            result.push(currentLine.trim());
-          }
-          currentLine = '';
+          flushLine();
           inPre = true;
         }
         break;
@@ -327,16 +296,12 @@ export function sanitizeHtml(html: string): string {
           }
           currentLine = '';
         } else {
-          if (currentLine.trim()) {
-            result.push(currentLine.trim());
-          }
-          currentLine = '';
+          flushLine();
         }
         break;
 
       case 'b':
       case 'strong':
-        // Markdown bold
         if (!isClosing) {
           currentLine += '**';
         } else {
@@ -346,7 +311,6 @@ export function sanitizeHtml(html: string): string {
 
       case 'i':
       case 'em':
-        // Markdown italic
         if (!isClosing) {
           currentLine += '*';
         } else {
@@ -384,7 +348,7 @@ export function sanitizeHtml(html: string): string {
   return result
     .filter(line => line.length > 0)
     .join('\n')
-    .replace(/\n{3,}/g, '\n\n') // Collapse multiple blank lines
+    .replace(/\n{3,}/g, '\n\n')
     .trim();
 }
 
@@ -395,7 +359,7 @@ export function stripHtml(html: string): string {
   if (!html) return '';
   return sanitizeHtml(html)
     .replace(/\[Image[^\]]*\]/g, '')
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1') // Keep link text only
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
     .replace(/[#*`>|-]/g, '')
     .replace(/\s+/g, ' ')
     .trim();

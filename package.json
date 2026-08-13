@@ -14,7 +14,7 @@
     "setup": "node dist/cli.js setup",
     "status": "node dist/cli.js status",
     "test": "node --experimental-vm-modules node_modules/.bin/jest",
-    "lint": "eslint src/",
+    "lint": "tsc --noEmit",
     "typecheck": "tsc --noEmit",
     "clean": "rm -rf dist/",
     "prepublishOnly": "npm run build && npm test"

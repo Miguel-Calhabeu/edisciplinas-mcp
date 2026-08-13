@@ -163,11 +163,13 @@ describe('MoodleClient', () => {
       }
     });
 
-    it('should return redacted token info', () => {
+    it('should return safe token info without exposing token', () => {
       const info = client.getTokenInfo();
       expect(info.configured).toBe(true);
-      expect(info.preview).not.toBe(mockToken);
-      expect(info.preview).toContain('...');
+      expect(info.valid).toBe(true);
+      // Ensure no token value leaks
+      const serialized = JSON.stringify(info);
+      expect(serialized).not.toContain(mockToken);
     });
   });
 

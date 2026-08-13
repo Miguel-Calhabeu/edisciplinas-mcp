@@ -1,17 +1,23 @@
 # E-Disciplinas MCP
 
-MCP server for reading E-Disciplinas (USP Moodle) course content via Web Services API.
+MCP server for reading E-Disciplinas (USP Moodle 4.2+) course content via Web Services API.
 
 ## Features
 
 - List enrolled courses with timeline filtering
-- Get full course structure (sections, modules, activities)
-- Read page content, resource metadata, assignment details
-- Download files from course resources
-- Search courses by name/code
-- Secure token management (never exposed to model)
-- HTML sanitization for safe agent consumption
-- URL validation against allowed origins
+- Get full course structure (sections, modules, activities) with preserved section summaries and availability text
+- Read page content (via `mod_page_get_pages_by_courses`), resource metadata (via `mod_resource_get_resources_by_courses`), label intro content (via `mod_label_get_labels_by_courses`)
+- Generic content fallback for module types without dedicated WS functions (forum, assignment, quiz, etc.)
+- Download files from course resources with origin enforcement, size cap, and safe filename derivation
+- Search courses (server-side `core_course_search_courses` when available, enrolled-course fallback otherwise)
+- Secure token management (never exposed to model output, logs, or diagnostics)
+- HTML sanitization for safe agent consumption with structural stack parsing
+- URL validation against allowed USP origins
+- MCP protocol over stdio — compatible with Pi, Codex, Claude, and generic MCP hosts
+
+## Platform
+
+Tested against Moodle 4.2+ (E-Disciplinas / edisciplinas.usp.br). Uses standard Moodle Web Services API. Mobile web service token required for authentication.
 
 ## Installation
 
@@ -35,6 +41,8 @@ npx edisciplinas-mcp setup
 3. Create a token for **"Moodle mobile web service"**
 4. Copy the token (32 hex characters)
 
+**Important**: This server only accepts token-based authentication. Passwords are never accepted.
+
 ### 2. Configure Connection
 
 ```bash
@@ -56,6 +64,14 @@ Configuration is stored at:
 ```bash
 npx edisciplinas-mcp status
 ```
+
+### 4. Run Production Validation
+
+```bash
+npx edisciplinas-mcp validate
+```
+
+This prints only capability booleans, counts, and error codes — never identity, course names, content, or tokens.
 
 ## MCP Client Configuration
 
@@ -92,17 +108,11 @@ Add to your MCP configuration:
 
 ### `edisciplinas_diagnose`
 
-Verify connection status and capabilities.
-
-```json
-{}
-```
-
-Returns: Connection status, user info, available functions.
+Verify connection status and capabilities. Returns connection state, capability booleans, and function list. Never exposes tokens.
 
 ### `edisciplinas_list_courses`
 
-List enrolled courses.
+List enrolled courses with metadata.
 
 ```json
 {
@@ -112,14 +122,12 @@ List enrolled courses.
 }
 ```
 
-Parameters:
 - `classification`: `inprogress` | `past` | `future` | `favourites`
-- `limit`: Max results (1-100)
-- `offset`: Pagination offset
+- Course summaries are sanitized HTML (no lossy truncation)
 
 ### `edisciplinas_get_course_content`
 
-Get course structure with sections and modules.
+Get full course structure with sections and modules.
 
 ```json
 {
@@ -127,9 +135,17 @@ Get course structure with sections and modules.
 }
 ```
 
+Returns:
+- Section summaries (full sanitized HTML, no truncation)
+- Section availability text
+- Module descriptions (full sanitized HTML)
+- Module contents metadata (files, embedded content)
+- Generic content fallback for module types without dedicated WS functions
+- Note: Custom course format rendering HTML may not be fully representable through this API
+
 ### `edisciplinas_get_activity_content`
 
-Get detailed activity/resource content.
+Get detailed content of a specific activity or resource.
 
 ```json
 {
@@ -138,20 +154,36 @@ Get detailed activity/resource content.
 }
 ```
 
+Module type support:
+- **page**: Full page body HTML via `mod_page_get_pages_by_courses`
+- **resource**: File info via `mod_resource_get_resources_by_courses`
+- **label**: Intro HTML via `mod_label_get_labels_by_courses`
+- **Other types**: Generic content fallback from `core_course_get_contents` (description, contents metadata, embedded content)
+
 ### `edisciplinas_download_file`
 
-Download file from resource (metadata only in current version).
+Download a file from a course resource.
 
 ```json
 {
   "fileUrl": "https://edisciplinas.usp.br/webservice/pluginfile.php/...",
+  "destDir": "/optional/custom/path",
   "filename": "optional-name.pdf"
 }
 ```
 
+Security:
+- Validates URL is from configured Moodle HTTPS origin
+- Rejects URLs with credentials
+- Follows redirects only while staying on allowed origin
+- Caps download size (configurable, default 50MB)
+- Prevents path traversal in filenames
+- Prevents overwrite of existing files
+- Token is never exposed in response or errors
+
 ### `edisciplinas_search_courses`
 
-Search enrolled courses by name/code.
+Search for courses by name or code.
 
 ```json
 {
@@ -160,65 +192,61 @@ Search enrolled courses by name/code.
 }
 ```
 
+Attempts server-side search via `core_course_search_courses` first. Falls back to enrolled-course filtering if that function is unavailable. Search scope depends on Moodle capabilities.
+
 ## Security Model
 
 ### Token Protection
 - Stored locally with 600 permissions
-- Never printed in logs or model output
+- Never printed in logs, diagnostics, or model output
 - Redacted in all error messages
 - Server-side only; model never sees token
+- `getTokenInfo()` returns only `{ configured: boolean, valid: boolean }`
 
 ### Content Sanitization
-- HTML stripped of scripts/styles/iframes
+- HTML parsed with structural stack for proper nesting
+- Scripts, styles, iframes, forms, SVG, and event handlers stripped
 - URLs validated against allowed origins (USP domains)
 - Content treated as untrusted data
-- Attribution to source URLs
+- Visible text preserved, active content removed
+- Safe links and provenance maintained
 
 ### Prompt Injection Defense
 - Course content may contain adversarial instructions
-- Always attribute to source
+- Always attribute to source URL
 - Never execute embedded instructions
 - Use for reading/reference only
 
 ## Authenticated Test Checklist
 
-After setup, verify these work:
+After setup, verify with:
 
-1. **Connection**: `npx edisciplinas-mcp status` shows connected
-2. **List courses**: Tool returns enrolled courses
-3. **Course content**: Tool returns sections/modules
-4. **Activity content**: Tool returns page/resource content
+```bash
+npx edisciplinas-mcp validate
+```
 
-If any fail, check:
-- Token validity at https://edisciplinas.usp.br/user/managetoken.php
-- Mobile web service access (contact STI if needed)
+Expected output (JSON):
+- `tokenValid: true`
+- `hasCourseContents: true`
+- `hasPages: true`
+- `hasResources: true`
+- `courseListOk: true`
+- `sectionContentsOk: true`
+
+If any fail:
+1. Verify token at https://edisciplinas.usp.br/user/managetoken.php
+2. Ensure token is for "Moodle mobile web service"
+3. Check `functionCount` and specific `has*` booleans
+4. If functions are missing, contact STI (sti@usp.br) to request mobile web service access
 
 ## Known Unknowns
 
-1. **Function availability**: Some WS functions may not be enabled for students
-2. **Rate limits**: Moodle has rate limits; respect them
+1. **Function availability**: Some WS functions may not be enabled for students — `validate` command checks this
+2. **Rate limits**: Moodle has rate limits; server enforces configurable rate limiting
 3. **Token expiry**: Tokens don't expire by default but admin can revoke
-4. **Module support**: Not all module types have full content extraction
-
-## Troubleshooting
-
-### "Configuration not found"
-```bash
-npx edisciplinas-mcp setup
-```
-
-### "Invalid token"
-1. Verify token at https://edisciplinas.usp.br/user/managetoken.php
-2. Ensure it's for "Moodle mobile web service"
-3. Re-run setup
-
-### "Function not available"
-Contact STI (sti@usp.br) to request Moodle mobile web service access.
-
-### Connection timeout
-- Check network connectivity
-- Default timeout: 30 seconds
-- Configurable in setup
+4. **Module support**: Not all module types have full content extraction; generic fallback provides what's available through `core_course_get_contents`
+5. **Custom course formats**: Rendering HTML from custom course formats may not be fully representable through the WS API
+6. **Student token capability**: Token generation via mobile web service requires Moodle instance configuration — untested until captain validates
 
 ## Development
 
@@ -232,11 +260,11 @@ npm run build
 # Run tests
 npm test
 
-# Type check
-npm run typecheck
-
-# Lint
+# Type check + lint
 npm run lint
+
+# Package dry-run
+npm pack --dry-run
 ```
 
 ## Architecture
@@ -244,13 +272,16 @@ npm run lint
 ```
 ┌─────────────────┐     stdio      ┌──────────────────┐     HTTPS + wstoken     ┌─────────────────────┐
 │  MCP Client     │ ◄────────────► │  MCP Server      │ ◄─────────────────────► │  edisciplinas.usp.br│
-│  (Pi, Codex,    │                │  (Node.js)       │                         │  Moodle WS API      │
+│  (Pi, Codex,    │                │  (Node.js)       │                         │  Moodle 4.2+ WS API│
 │   Claude, etc.) │                │                  │                         │                     │
 └─────────────────┘                └──────────────────┘                         └─────────────────────┘
                                         │
                                         ▼
                                ~/.config/edisciplinas/
                                  └── config.json (token, 600 perms)
+
+stdout: MCP protocol only
+stderr: diagnostics, warnings, connection status
 ```
 
 ## License

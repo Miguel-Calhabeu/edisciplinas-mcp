@@ -1,8 +1,9 @@
 /**
  * Configuration loader for E-Disciplinas MCP
- * 
+ *
  * Handles secure token storage and configuration management.
- * Token is never exposed in logs or model output.
+ * Token is never exposed in logs, diagnostics, or model output.
+ * Never accepts passwords. One secure token storage path.
  */
 
 import * as fs from 'fs';
@@ -16,6 +17,7 @@ const ConfigSchema = z.object({
   timeout: z.number().min(1000).max(120000).default(30000),
   connectTimeout: z.number().min(1000).max(60000).default(10000),
   rateLimit: z.number().min(100).max(10000).default(1000),
+  maxFileDownloadBytes: z.number().min(1024).max(500 * 1024 * 1024).default(50 * 1024 * 1024),
 });
 
 export type Config = z.infer<typeof ConfigSchema>;
@@ -49,7 +51,7 @@ export function getConfigPath(): string {
  */
 export function loadConfig(): Config {
   const configPath = getConfigPath();
-  
+
   if (!fs.existsSync(configPath)) {
     throw new Error(
       `Configuration not found at ${configPath}\n` +
@@ -61,7 +63,7 @@ export function loadConfig(): Config {
   const stats = fs.statSync(configPath);
   const mode = (stats.mode & 0o777).toString(8);
   if (mode !== '600') {
-    console.warn(`Warning: Config file has permissions ${mode}, expected 600`);
+    process.stderr.write(`Warning: Config file has permissions ${mode}, expected 600\n`);
   }
 
   try {
@@ -108,8 +110,6 @@ export function saveConfig(config: Partial<Config>): void {
     mode: 0o600,
     flag: 'w',
   });
-
-  console.log(`Configuration saved to ${configPath}`);
 }
 
 /**
@@ -120,19 +120,19 @@ export function configExists(): boolean {
 }
 
 /**
- * Get redacted config for diagnostics
+ * Get redacted config for diagnostics (NO token exposed)
  */
 export function getRedactedConfig(): Record<string, unknown> {
   try {
     const config = loadConfig();
     return {
       baseUrl: config.baseUrl,
-      token: config.token.length > 8
-        ? `${config.token.slice(0, 4)}...${config.token.slice(-4)}`
-        : '[CONFIGURED]',
+      tokenConfigured: true,
+      tokenValid: /^[a-f0-9]{32}$/i.test(config.token),
       timeout: config.timeout,
       connectTimeout: config.connectTimeout,
       rateLimit: config.rateLimit,
+      maxFileDownloadBytes: config.maxFileDownloadBytes,
     };
   } catch {
     return { error: 'Configuration not found or invalid' };
