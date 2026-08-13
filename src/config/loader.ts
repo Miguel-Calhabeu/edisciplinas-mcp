@@ -4,6 +4,13 @@
  * Handles secure token storage and configuration management.
  * Token is never exposed in logs, diagnostics, or model output.
  * Never accepts passwords. One secure token storage path.
+ *
+ * Cross-platform config paths:
+ *   macOS:   ~/Library/Application Support/edisciplinas/config.json
+ *   Linux:   ~/.config/edisciplinas/config.json   (respects XDG_CONFIG_HOME)
+ *   Windows: %APPDATA%\edisciplinas\config.json
+ *
+ * Override: EDISCIPLINAS_CONFIG env var (validated as regular file, non-symlink)
  */
 
 import * as fs from 'fs';
@@ -25,57 +32,96 @@ const CONFIG_DIR_NAME = 'edisciplinas';
 const CONFIG_FILE_NAME = 'config.json';
 
 /**
- * Get the default config directory path
+ * Get the default config directory path (platform-aware).
  */
-function getConfigDir(): string {
+function getDefaultConfigDir(): string {
   const platform = process.platform;
   const home = os.homedir();
 
   if (platform === 'darwin') {
     return path.join(home, 'Library', 'Application Support', CONFIG_DIR_NAME);
   }
-  // Linux and others
-  return path.join(home, '.config', CONFIG_DIR_NAME);
+  if (platform === 'win32') {
+    const appData = process.env.APPDATA || path.join(home, 'AppData', 'Roaming');
+    return path.join(appData, CONFIG_DIR_NAME);
+  }
+  // Linux, WSL, and others: respect XDG_CONFIG_HOME
+  const xdgConfig = process.env.XDG_CONFIG_HOME || path.join(home, '.config');
+  return path.join(xdgConfig, CONFIG_DIR_NAME);
 }
 
 /**
- * Get the config file path
+ * Get the config file path.
+ * EDISCIPLINAS_CONFIG env var overrides the default path when set.
  */
 export function getConfigPath(): string {
-  return path.join(getConfigDir(), CONFIG_FILE_NAME);
+  const explicit = process.env.EDISCIPLINAS_CONFIG;
+  if (explicit) {
+    return path.resolve(explicit);
+  }
+  return path.join(getDefaultConfigDir(), CONFIG_FILE_NAME);
 }
 
 /**
- * Load configuration from file
+ * Load configuration from file.
+ * Precedence: EDISCIPLINAS_CONFIG → default platform path → EDISCIPLINAS_TOKEN env var.
  */
 export function loadConfig(): Config {
+  // 1. Try explicit config path or default platform path
   const configPath = getConfigPath();
 
-  if (!fs.existsSync(configPath)) {
-    throw new Error(
-      `Configuration not found at ${configPath}\n` +
-      'Run: npx edisciplinas-mcp setup'
-    );
-  }
-
-  // Check file permissions (should be 600)
-  const stats = fs.statSync(configPath);
-  const mode = (stats.mode & 0o777).toString(8);
-  if (mode !== '600') {
-    process.stderr.write(`Warning: Config file has permissions ${mode}, expected 600\n`);
-  }
-
-  try {
-    const raw = fs.readFileSync(configPath, 'utf-8');
-    const data = JSON.parse(raw);
-    return ConfigSchema.parse(data);
-  } catch (error) {
-    if (error instanceof z.ZodError) {
-      const issues = error.issues.map(i => `  - ${i.path.join('.')}: ${i.message}`).join('\n');
-      throw new Error(`Invalid configuration:\n${issues}`);
+  if (fs.existsSync(configPath)) {
+    // Validate it's a regular file (not symlink), when relevant
+    try {
+      const stats = fs.lstatSync(configPath);
+      if (stats.isSymbolicLink()) {
+        throw new Error(
+          `Config file is a symlink: ${configPath}\n` +
+          'For security, use a regular file. Set EDISCIPLINAS_CONFIG to point to the actual file.'
+        );
+      }
+    } catch (err) {
+      // lstatSync may fail on some platforms; proceed to read
+      if (err instanceof Error && err.message.includes('symlink')) throw err;
     }
-    throw error;
+
+    // Check file permissions (should be 600) - meaningful on Unix only
+    if (process.platform !== 'win32') {
+      const stats = fs.statSync(configPath);
+      const mode = (stats.mode & 0o777).toString(8);
+      if (mode !== '600') {
+        process.stderr.write(`Warning: Config file has permissions ${mode}, expected 600\n`);
+      }
+    }
+
+    try {
+      const raw = fs.readFileSync(configPath, 'utf-8');
+      const data = JSON.parse(raw);
+      return ConfigSchema.parse(data);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        const issues = error.issues.map(i => `  - ${i.path.join('.')}: ${i.message}`).join('\n');
+        throw new Error(`Invalid configuration:\n${issues}`);
+      }
+      throw error;
+    }
   }
+
+  // 2. Fall back to env var token
+  const envToken = process.env.EDISCIPLINAS_TOKEN;
+  if (envToken) {
+    const envConfig = {
+      baseUrl: process.env.EDISCIPLINAS_BASE_URL || 'https://edisciplinas.usp.br',
+      token: envToken,
+    };
+    return ConfigSchema.parse(envConfig);
+  }
+
+  // 3. Nothing found
+  throw new Error(
+    `Configuration not found at ${configPath}\n` +
+    'Run: npx edisciplinas-mcp setup'
+  );
 }
 
 /**
@@ -104,7 +150,7 @@ export function saveConfig(config: Partial<Config>): void {
   const merged = { ...existing, ...config };
   const validated = ConfigSchema.parse(merged);
 
-  // Write with restrictive permissions
+  // Write with restrictive permissions (no-op on Windows, documented)
   fs.writeFileSync(configPath, JSON.stringify(validated, null, 2), {
     mode: 0o600,
     flag: 'w',
@@ -115,6 +161,8 @@ export function saveConfig(config: Partial<Config>): void {
  * Check if configuration exists
  */
 export function configExists(): boolean {
+  // Also check env var fallback
+  if (process.env.EDISCIPLINAS_TOKEN) return true;
   return fs.existsSync(getConfigPath());
 }
 
@@ -127,7 +175,7 @@ export function getRedactedConfig(): Record<string, unknown> {
     return {
       baseUrl: config.baseUrl,
       tokenConfigured: true,
-      tokenValid: /^[a-f0-9]{32}$/i.test(config.token),
+      tokenValid: /^[a-z0-9]{32}$/i.test(config.token),
       timeout: config.timeout,
       rateLimit: config.rateLimit,
       maxFileDownloadBytes: config.maxFileDownloadBytes,

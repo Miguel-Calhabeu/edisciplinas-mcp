@@ -1,106 +1,135 @@
 # E-Disciplinas MCP
 
-MCP server for reading E-Disciplinas (USP Moodle 4.2+) course content via Web Services API.
+Servidor MCP para ler conteúdo de disciplinas do [E-Disciplinas](https://edisciplinas.usp.br) (Moodle da USP) via API de Web Services.
 
-## Features
+## O que é?
 
-- List enrolled courses with timeline filtering
-- Get full course structure (sections, modules, activities) with preserved section summaries and availability text
-- Read page content (via `mod_page_get_pages_by_courses`), resource metadata (via `mod_resource_get_resources_by_courses`), label intro content (via `mod_label_get_labels_by_courses`)
-- Generic content fallback for module types without dedicated WS functions (forum, assignment, quiz, etc.)
-- Download files from course resources with origin enforcement, size cap, and safe filename derivation
-- Search courses (server-side `core_course_search_courses` when available, enrolled-course fallback otherwise)
-- Secure token management (never exposed to model output, logs, or diagnostics)
-- HTML sanitization for safe agent consumption with structural stack parsing
-- URL validation against allowed USP origins
-- MCP protocol over stdio — compatible with Pi, Codex, Claude, and generic MCP hosts
+Este é um servidor [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) que permite a agentes de IA (como Pi, Claude, Codex e outros) acessar o conteúdo das suas disciplinas no E-Disciplinas de forma segura e estruturada.
 
-## Platform
+## Qual problema resolve?
 
-Tested against Moodle 4.2+ (E-Disciplinas / edisciplinas.usp.br). Uses standard Moodle Web Services API. Mobile web service token required for authentication.
+O E-Disciplinas é o ambiente virtual de aprendizagem da USP (baseado no Moodle). Este servidor conecta agentes de IA à sua conta, permitindo que eles consultem suas disciplinas, leiam materiais, baixem arquivos e pesquisem cursos — tudo isso de forma segura, sem expor suas credenciais.
 
-## Installation
+## Instalação
 
-This package is **not published to npm**. Use local invocation from within the project directory:
+### Via npm (recomendado)
 
 ```bash
-# Install dependencies
+npx edisciplinas-mcp setup
+```
+
+O `npx` baixa e executa o pacote automaticamente. Na primeira vez pode demorar alguns segundos para fazer o download; nas próximas execuções usa o cache.
+
+Para instalar globalmente (opcional):
+
+```bash
+npm install -g edisciplinas-mcp
+edisciplinas-mcp setup
+```
+
+### A partir do repositório (desenvolvimento)
+
+```bash
+git clone https://github.com/Miguel-Calhabeu/edisciplinas-mcp.git
+cd edisciplinas-mcp
 npm install
-
-# Build
 npm run build
+node dist/cli.js setup
 ```
 
-## Setup
+## Configuração
 
-### 1. Obtain Moodle WS Token
+### 1. Obter o token do Moodle
 
-1. Login to https://edisciplinas.usp.br
-2. Go to: **User Menu → Preferences → User account → Security keys**
-   - Or visit: https://edisciplinas.usp.br/user/managetoken.php
-3. Create a token for **"Moodle mobile web service"**
-4. Copy the token (32 alphanumeric characters)
+1. Acesse [edisciplinas.usp.br](https://edisciplinas.usp.br) e faça login
+2. Vá em: **Menu do Usuário → Preferências → Conta do Usuário → Chaves de segurança**
+   - Ou acesse diretamente: [edisciplinas.usp.br/user/managetoken.php](https://edisciplinas.usp.br/user/managetoken.php)
+3. Crie um token para **"Moodle mobile web service"**
+4. Copie o token (32 caracteres alfanuméricos)
 
-**Important**: This server only accepts token-based authentication. Passwords are never accepted.
+> **Importante**: o servidor aceita apenas autenticação por token. Senhas nunca são aceitas.
 
-### 2. Configure Connection
+### 2. Executar o setup
 
 ```bash
-npm exec -- edisciplinas-mcp setup
-# or: node dist/cli.js setup
+npx edisciplinas-mcp setup
 ```
 
-This will:
-- Prompt for your base URL (default: https://edisciplinas.usp.br)
-- Prompt for your WS token
-- Test the connection
-- Save configuration with secure permissions (600)
+O setup vai:
+- Pedir a URL base (padrão: `https://edisciplinas.usp.br`)
+- Pedir o token do Moodle WS
+- Testar a conexão
+- Salvar a configuração com permissões restritivas (600 no Unix)
 
-Configuration is stored at:
-- macOS: `~/Library/Application Support/edisciplinas/config.json`
-- Linux: `~/.config/edisciplinas/config.json`
-
-### 3. Verify Connection
+### 3. Verificar a conexão
 
 ```bash
-npm exec -- edisciplinas-mcp status
-# or: node dist/cli.js status
+npx edisciplinas-mcp status
 ```
 
-### 4. Run Production Validation
+### 4. Validar capacidades
 
 ```bash
-npm exec -- edisciplinas-mcp validate
-# or: node dist/cli.js validate
+npx edisciplinas-mcp validate
 ```
 
-This prints only capability booleans, counts, and error codes — never identity, course names, content, or tokens.
+Imprime apenas booleanos de capacidade, contagens e códigos de erro — nunca identidade, nomes de disciplinas, conteúdo ou tokens.
 
-## MCP Client Configuration
+## Como funciona
 
-### Pi / Codex / Generic MCP Host
+```
+┌─────────────────┐     stdio      ┌──────────────────┐     HTTPS + wstoken     ┌─────────────────────┐
+│  Cliente MCP    │ ◄────────────► │  Servidor MCP    │ ◄─────────────────────► │  edisciplinas.usp.br│
+│  (Pi, Claude,   │                │  (Node.js)       │                         │  Moodle 4.2+ WS API│
+│   Codex, etc.)  │                │                  │                         │                     │
+└─────────────────┘                └──────────────────┘                         └─────────────────────┘
+                                        │
+                                        ▼
+                               ~/.config/edisciplinas/          (Linux)
+                               ~/Library/Application Support/   (macOS)
+                               %APPDATA%\edisciplinas\          (Windows)
+                                 └── config.json (token, permissões 600)
 
-Add to your MCP configuration:
+stdout: apenas protocolo MCP
+stderr: diagnósticos, avisos, status de conexão
+```
+
+## As seis ferramentas
+
+### `edisciplinas_diagnose`
+Verifica status da conexão e capacidades disponíveis. Seguro para executar a qualquer momento. Retorna booleanos de capacidade — nunca expõe tokens.
+
+### `edisciplinas_list_courses`
+Lista disciplinas em que você está matriculado, com filtro por período (em andamento, passadas, futuras, favoritas).
+
+### `edisciplinas_get_course_content`
+Retorna a estrutura completa de uma disciplina: seções, módulos, atividades, arquivos e textos de disponibilidade. Inclui fallback genérico para tipos de módulo sem função WS dedicada (fórum, tarefa, questionário, etc.).
+
+### `edisciplinas_get_activity_content`
+Retorna conteúdo detalhado de uma atividade específica:
+- **Página**: conteúdo HTML completo via `mod_page_get_pages_by_courses`
+- **Recurso**: metadados de arquivo via `mod_resource_get_resources_by_courses`
+- **Etiqueta**: intro HTML via `mod_label_get_labels_by_courses`
+- **Outros tipos**: fallback genérico via `core_course_get_contents`
+
+### `edisciplinas_download_file`
+Baixa um arquivo de um recurso. Validação de URL, limite de tamanho (padrão: 50MB), prevenção de path traversal, nome seguro derivado automaticamente.
+
+### `edisciplinas_search_courses`
+Pesquisa disciplinas por nome ou código. Tenta busca server-side primeiro; fallback para filtro de disciplinas matriculadas se a função não estiver disponível.
+
+## Configuração para clientes MCP
+
+### Pi
+
+Adicione à configuração MCP do Pi (projeto ou global):
 
 ```json
 {
   "mcpServers": {
     "edisciplinas": {
-      "command": "npm",
-      "args": ["exec", "--", "edisciplinas-mcp"]
-    }
-  }
-}
-```
-
-Or using the built output directly:
-
-```json
-{
-  "mcpServers": {
-    "edisciplinas": {
-      "command": "node",
-      "args": ["dist/cli.js"]
+      "command": "npx",
+      "args": ["edisciplinas-mcp"]
     }
   }
 }
@@ -112,195 +141,200 @@ Or using the built output directly:
 {
   "mcpServers": {
     "edisciplinas": {
-      "command": "npm",
-      "args": ["exec", "--", "edisciplinas-mcp"],
+      "command": "npx",
+      "args": ["edisciplinas-mcp"],
       "env": {}
     }
   }
 }
 ```
 
-## Available Tools
+O campo `env` do Claude Desktop permite passar variáveis de ambiente se necessário. Objeto vazio = não herdar nada (mais seguro).
 
-### `edisciplinas_diagnose`
-
-Verify connection status and capabilities. Returns connection state, capability booleans, and function list. Never exposes tokens.
-
-### `edisciplinas_list_courses`
-
-List enrolled courses with metadata.
+### Codex / ChatGPT Desktop (STDIO)
 
 ```json
 {
-  "classification": "inprogress",
-  "limit": 50,
-  "offset": 0
+  "mcpServers": {
+    "edisciplinas": {
+      "command": "npx",
+      "args": ["edisciplinas-mcp"]
+    }
+  }
 }
 ```
 
-- `classification`: `inprogress` | `past` | `future` | `favourites`
-- Course summaries are sanitized HTML (no lossy truncation)
-
-### `edisciplinas_get_course_content`
-
-Get full course structure with sections and modules.
+**Nota sobre ambientes corporativos com inspeção TLS**: se sua rede usa proxy com inspeção de certificados (ex: Netskope), configure a variável de ambiente `NODE_EXTRA_CA_CERTS` apontando para o bundle de certificados CA:
 
 ```json
 {
-  "courseId": 12345
+  "mcpServers": {
+    "edisciplinas": {
+      "command": "npx",
+      "args": ["edisciplinas-mcp"],
+      "env": {
+        "NODE_EXTRA_CA_CERTS": "/caminho/para/ca-bundle.pem"
+      }
+    }
+  }
 }
 ```
 
-Returns:
-- Section summaries (full sanitized HTML, no truncation)
-- Section availability text
-- Module descriptions (full sanitized HTML)
-- Module contents metadata (files, embedded content)
-- Generic content fallback for module types without dedicated WS functions
-- Note: Custom course format rendering HTML may not be fully representable through this API
-
-### `edisciplinas_get_activity_content`
-
-Get detailed content of a specific activity or resource.
+### Cliente genérico (qualquer host STDIO)
 
 ```json
 {
-  "courseId": 12345,
-  "cmid": 67890
+  "command": "npx",
+  "args": ["edisciplinas-mcp"]
 }
 ```
 
-Module type support:
-- **page**: Full page body HTML via `mod_page_get_pages_by_courses`
-- **resource**: File info via `mod_resource_get_resources_by_courses`
-- **label**: Intro HTML via `mod_label_get_labels_by_courses`
-- **Other types**: Generic content fallback from `core_course_get_contents` (description, contents metadata, embedded content)
+### Windows: comando alternativo
 
-### `edisciplinas_download_file`
-
-Download a file from a course resource.
+Se `npx` não estiver disponível no PATH do Windows, use:
 
 ```json
 {
-  "fileUrl": "https://edisciplinas.usp.br/webservice/pluginfile.php/...",
-  "destDir": "/optional/custom/path",
-  "filename": "optional-name.pdf"
+  "command": "cmd",
+  "args": ["/c", "npx", "edisciplinas-mcp"]
 }
 ```
 
-Security:
-- Validates URL is from configured Moodle HTTPS origin
-- Rejects URLs with credentials
-- Follows redirects only while staying on allowed origin
-- Caps download size (configurable, default 50MB)
-- Prevents path traversal in filenames
-- Prevents overwrite of existing files
-- Token is never exposed in response or errors
-
-### `edisciplinas_search_courses`
-
-Search for courses by name or code.
+Ou com instalação global:
 
 ```json
 {
-  "query": "computação",
-  "limit": 20
+  "command": "edisciplinas-mcp",
+  "args": []
 }
 ```
 
-Attempts server-side search via `core_course_search_courses` first. Falls back to enrolled-course filtering if that function is unavailable. Search scope depends on Moodle capabilities.
+## Variáveis de ambiente
 
-## Security Model
+| Variável | Descrição | Padrão |
+|----------|-----------|--------|
+| `EDISCIPLINAS_CONFIG` | Caminho explícito para o arquivo de configuração (substitui o padrão da plataforma) | Auto-detectado |
+| `EDISCIPLINAS_TOKEN` | Token do Moodle WS (alternativa ao arquivo de config; **visível em `ps` e inspetores de processo — use apenas em CI/headless**) | — |
+| `EDISCIPLINAS_BASE_URL` | URL base do Moodle (usado com `EDISCIPLINAS_TOKEN`) | `https://edisciplinas.usp.br` |
+| `NODE_EXTRA_CA_CERTS` | Caminho para bundle de certificados CA (necessário em redes com inspeção TLS) | — |
 
-### Token Protection
-- Stored locally with 600 permissions
-- Never printed in logs, diagnostics, or model output
-- Redacted in all error messages
-- Server-side only; model never sees token
-- `getTokenInfo()` returns only `{ configured: boolean, valid: boolean }`
+**Precedência**: arquivo de config explícito (`EDISCIPLINAS_CONFIG`) → arquivo de config padrão da plataforma → variáveis de ambiente → erro.
 
-### Content Sanitization
-- HTML parsed with structural stack for proper nesting
-- Scripts, styles, iframes, forms, SVG, and event handlers stripped
-- URLs validated against allowed origins (USP domains)
-- Content treated as untrusted data
-- Visible text preserved, active content removed
-- Safe links and provenance maintained
+## Caminhos de configuração por plataforma
 
-### Prompt Injection Defense
-- Course content may contain adversarial instructions
-- Always attribute to source URL
-- Never execute embedded instructions
-- Use for reading/reference only
+| Plataforma | Configuração | Cache/Downloads |
+|------------|-------------|-----------------|
+| macOS | `~/Library/Application Support/edisciplinas/config.json` | `~/Library/Caches/edisciplinas-mcp/downloads/` |
+| Linux | `~/.config/edisciplinas/config.json` (respeita `XDG_CONFIG_HOME`) | `~/.cache/edisciplinas-mcp/downloads/` (respeita `XDG_CACHE_HOME`) |
+| Windows | `%APPDATA%\edisciplinas\config.json` | `%LOCALAPPDATA%\edisciplinas-mcp\downloads\` |
+| WSL | Como Linux | Como Linux |
 
-## Authenticated Test Checklist
+## TLS e redes corporativas
 
-After setup, verify with:
+Se você estiver em uma rede corporativa que usa inspeção TLS (proxy que intercepta certificados SSL), as requisições do servidor podem falhar com erro de certificado autoassinado.
+
+**Solução**: configure `NODE_EXTRA_CA_CERTS` apontando para o arquivo de certificados CA da sua organização:
 
 ```bash
-npm exec -- edisciplinas-mcp validate
-# or: node dist/cli.js validate
+export NODE_EXTRA_CA_CERTS=/caminho/para/ca-bundle.pem
+npx edisciplinas-mcp setup
 ```
 
-Expected output (JSON):
-- `tokenValid: true`
-- `hasCourseContents: true`
-- `hasPages: true`
-- `hasResources: true`
-- `courseListOk: true`
-- `sectionContentsOk: true`
+**Importante**: este caminho contém o certificado CA, **nunca** o token do Moodle. O caminho do certificado não é um segredo.
 
-If any fail:
-1. Verify token at https://edisciplinas.usp.br/user/managetoken.php
-2. Ensure token is for "Moodle mobile web service"
-3. Check `functionCount` and specific `has*` booleans
-4. If functions are missing, contact STI (sti@usp.br) to request mobile web service access
+**Nunca** desabilite a verificação TLS (`NODE_TLS_REJECT_UNAUTHORIZED=0`) — isso expõe sua conexão a ataques man-in-the-middle.
 
-## Known Unknowns
+## Perguntas frequentes
 
-1. **Function availability**: Some WS functions may not be enabled for students — `validate` command checks this
-2. **Rate limits**: Moodle has rate limits; server enforces configurable rate limiting
-3. **Token expiry**: Tokens don't expire by default but admin can revoke
-4. **Module support**: Not all module types have full content extraction; generic fallback provides what's available through `core_course_get_contents`
-5. **Custom course formats**: Rendering HTML from custom course formats may not be fully representable through the WS API
-6. **Student token capability**: Token generation via mobile web service requires Moodle instance configuration — untested until captain validates
+### Como obtenho o token?
 
-## Development
+1. Acesse [edisciplinas.usp.br](https://edisciplinas.usp.br)
+2. Menu do Usuário → Preferências → Conta do Usuário → Chaves de segurança
+3. Crie um token para **"Moodle mobile web service"**
+
+### Erro 500 ou "falha ao autenticar"
+
+Geralmente indica um de:
+- Token inválido ou expirado — gere um novo
+- Serviço web mobile não habilitado para alunos — contate o STI (sti@usp.br)
+- Problema de conectividade — verifique se `edisciplinas.usp.br` está acessível
+
+### Erro de certificado TLS
+
+Seu ambiente pode ter inspeção TLS. Veja a seção [TLS e redes corporativas](#tls-e-redes-corporativas).
+
+### Quais moodle/plataformas são suportados?
+
+Testado com Moodle 4.2+ (E-Disciplinas / edisciplinas.usp.br). Usa a API padrão de Web Services do Moodle. Outros servidores Moodle com a mesma API devem funcionar, mas não são testados.
+
+### O servidor modifica algo no Moodle?
+
+Não. O servidor é **somente leitura**. Não realiza inscrições, envios de tarefas, alterações de notas ou qualquer operação de escrita.
+
+### Como atualizo?
 
 ```bash
-# Install dependencies
-npm install
-
-# Build
-npm run build
-
-# Run tests
-npm test
-
-# Type check + lint
-npm run lint
-
-# Package dry-run
-npm pack --dry-run
+npx edisciplinas-mcp@latest setup
 ```
 
-## Architecture
+Ou com instalação global:
 
-```
-┌─────────────────┐     stdio      ┌──────────────────┐     HTTPS + wstoken     ┌─────────────────────┐
-│  MCP Client     │ ◄────────────► │  MCP Server      │ ◄─────────────────────► │  edisciplinas.usp.br│
-│  (Pi, Codex,    │                │  (Node.js)       │                         │  Moodle 4.2+ WS API│
-│   Claude, etc.) │                │                  │                         │                     │
-└─────────────────┘                └──────────────────┘                         └─────────────────────┘
-                                        │
-                                        ▼
-                               ~/.config/edisciplinas/
-                                 └── config.json (token, 600 perms)
-
-stdout: MCP protocol only
-stderr: diagnostics, warnings, connection status
+```bash
+npm update -g edisciplinas-mcp
 ```
 
-## License
+### Como desinstalo?
 
-MIT
+Remova o arquivo de configuração:
+
+```bash
+# Linux
+rm -rf ~/.config/edisciplinas
+
+# macOS
+rm -rf ~/Library/Application\ Support/edisciplinas
+
+# Windows (PowerShell)
+Remove-Item -Recurse -Force "$env:APPDATA\edisciplinas"
+```
+
+Limpe o cache do npx:
+
+```bash
+npm cache clean --force
+```
+
+Se instalou globalmente:
+
+```bash
+npm uninstall -g edisciplinas-mcp
+```
+
+### Permissões do arquivo de configuração
+
+No macOS e Linux, o arquivo de configuração é criado com permissões `600` (apenas o proprietário pode ler/escrever). No Windows, o `fs.chmod` é uma operação sem efeito; recomenda-se restringir o acesso manualmente ao seu usuário.
+
+## Modelo de segurança
+
+- **Token**: armazenado localmente com permissões 600, nunca impresso em logs, diagnósticos ou saída do modelo
+- **Sanitização**: todo HTML é analisado com parser de pilha estrutural, scripts/iframes/eventos removidos
+- **URLs**: validadas contra origens permitidas (domínios USP)
+- **Conteúdo**: tratado como dado não confiável; instruções embutidas nunca devem ser executadas
+- **Stdout**: reservado exclusivamente para protocolo MCP; diagnósticos vão para stderr
+
+## Contribuição
+
+Veja [CONTRIBUTING.md](CONTRIBUTING.md) para instruções de desenvolvimento.
+
+## Autor
+
+**Miguel Filippo Rocha Calhabeu**
+Estudante de Bacharelado em Sistemas de Informação no [ICMC-USP](https://www.icmc.usp.br/), São Carlos.
+
+## Transparência sobre IA
+
+Este projeto foi desenvolvido com apoio de modelos de linguagem (LLMs) em sua geração e iteração. Todo código foi revisado e validado por um ser humano. Contribuições humanas responsáveis são bem-vindas e incentivadas.
+
+## Licença
+
+[MIT](LICENSE)

@@ -22,7 +22,7 @@ export async function startServer(): Promise<void> {
   if (!configExists()) {
     process.stderr.write(`Configuration not found at ${getConfigPath()}\n`);
     process.stderr.write('Run setup first:\n');
-    process.stderr.write('  npm exec -- edisciplinas-mcp setup\n');
+    process.stderr.write('  npx edisciplinas-mcp setup\n');
     process.exit(1);
   }
 

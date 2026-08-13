@@ -19,6 +19,8 @@ Load when user asks about:
 
 2. **Configuration**: Run `npx edisciplinas-mcp setup` to configure
 
+3. **Node.js >= 22**: Required runtime
+
 ## Tools Available
 
 ### `edisciplinas_diagnose`

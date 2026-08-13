@@ -12,6 +12,7 @@
 import { z } from 'zod';
 import * as fs from 'fs';
 import * as path from 'path';
+import * as os from 'os';
 
 /**
  * Moodle sometimes returns `visible` as int (0/1) and sometimes as boolean.
@@ -311,8 +312,8 @@ function deriveSafeFilename(url: string, contentDisposition?: string | null, ove
     }
   }
 
-  // Sanitize: remove path separators, null bytes, control chars
-  name = name.replace(/[/\\:\x00-\x1f]/g, '_');
+  // Sanitize: remove path separators, null bytes, control chars, Windows reserved chars
+  name = name.replace(/[\\/:<>"|?*\x00-\x1f]/g, '_');
   // Remove traversal sequences
   name = name.replace(/\.\.+/g, '_');
   // Collapse multiple underscores
@@ -346,6 +347,23 @@ function isAllowedFileUrl(url: string, allowedOrigin: string): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * Get default download/cache directory (platform-aware).
+ */
+function getDefaultDownloadDir(): string {
+  const platform = process.platform;
+  if (platform === 'win32') {
+    const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+    return path.join(localAppData, 'edisciplinas-mcp', 'downloads');
+  }
+  if (platform === 'darwin') {
+    return path.join(os.homedir(), 'Library', 'Caches', 'edisciplinas-mcp', 'downloads');
+  }
+  // Linux/WSL: respect XDG_CACHE_HOME
+  const xdgCache = process.env.XDG_CACHE_HOME || path.join(os.homedir(), '.cache');
+  return path.join(xdgCache, 'edisciplinas-mcp', 'downloads');
 }
 
 /**
@@ -572,11 +590,7 @@ export class MoodleClient {
     const filename = deriveSafeFilename(fileUrl, contentDisposition, overrideFilename);
 
     // Determine output directory
-    const outDir = destDir || path.join(
-      process.env.XDG_CACHE_HOME || path.join(process.env.HOME || '/tmp', '.cache'),
-      'edisciplinas-mcp',
-      'downloads'
-    );
+    const outDir = destDir || getDefaultDownloadDir();
 
     // Ensure output directory exists
     fs.mkdirSync(outDir, { recursive: true, mode: 0o700 });
@@ -834,7 +848,7 @@ export class MoodleClient {
     const token = this.config.token;
     return {
       configured: token.length > 0,
-      valid: /^[a-f0-9]{32}$/i.test(token),
+      valid: /^[a-z0-9]{32}$/i.test(token),
     };
   }
 }

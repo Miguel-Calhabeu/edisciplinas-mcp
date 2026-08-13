@@ -115,6 +115,15 @@ async function setupCommand() {
       log('  Error: Unexpected failure.');
     }
 
+    // Show actual error detail for TLS and network issues
+    if (error instanceof Error) {
+      const msg = error.message;
+      if (msg.includes('self-signed certificate') || msg.includes('SELF_SIGNED_CERT_IN_CHAIN') || msg.includes('certificate')) {
+        log('  Hint: If using a corporate proxy with TLS inspection, set NODE_EXTRA_CA_CERTS to the CA bundle path.');
+        log('  Example: export NODE_EXTRA_CA_CERTS=/path/to/ca-bundle.pem');
+      }
+    }
+
     const saveAnyway = await question('\nSave configuration anyway? (y/N): ');
     if (saveAnyway.toLowerCase() !== 'y') {
       rl.close();
@@ -128,11 +137,12 @@ async function setupCommand() {
     log(`\n✓ Configuration saved to: ${getConfigPath()}`);
     log('\nYou can now use the MCP server with your preferred client.');
     log('Example MCP client configuration:');
+    log('\nMCP client configuration example:');
     log(JSON.stringify({
       mcpServers: {
         edisciplinas: {
-          command: 'npm',
-          args: ['exec', '--', 'edisciplinas-mcp'],
+          command: 'npx',
+          args: ['edisciplinas-mcp'],
         }
       }
     }, null, 2));
@@ -151,7 +161,7 @@ async function statusCommand() {
   if (!configExists()) {
     log('✗ Configuration not found');
     log(`  Expected at: ${getConfigPath()}`);
-    log('\nRun: npm exec -- edisciplinas-mcp setup');
+    log('\nRun: npx edisciplinas-mcp setup');
     rl.close();
     process.exit(1);
   }
