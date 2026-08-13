@@ -171,6 +171,21 @@ describe('File Download', () => {
     ).rejects.toThrow('disallowed host');
   });
 
+  it('should not forward download tokens across redirects', async () => {
+    mockFetch.mockResolvedValueOnce({
+      status: 307,
+      headers: {
+        get: (name: string) => name.toLowerCase() === 'location' ? 'https://evil.example/steal' : null,
+      },
+    });
+
+    await expect(
+      client.downloadFile('https://edisciplinas.usp.br/file.pdf', tmpDir)
+    ).rejects.toThrow(/disallowed host or origin/);
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    expect(mockFetch.mock.calls[0][0]).toContain(`token=${mockToken}`);
+  });
+
   it('should prevent path traversal in filenames', async () => {
     const encoder = new TextEncoder();
 

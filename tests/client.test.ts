@@ -439,6 +439,19 @@ describe('MoodleClient', () => {
       }
     });
 
+    it('should not forward credentials across redirects', async () => {
+      mockFetch.mockResolvedValueOnce({
+        status: 307,
+        headers: {
+          get: (name: string) => name.toLowerCase() === 'location' ? 'https://evil.example/steal' : null,
+        },
+      });
+
+      await expect(client.getSiteInfo()).rejects.toThrow(/disallowed host or origin/);
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      expect(mockFetch.mock.calls[0][0]).toBe(`${mockBaseUrl}/webservice/rest/server.php`);
+    });
+
     it('should redact tokens containing regular expression characters', async () => {
       const specialTokenClient = new MoodleClient({
         baseUrl: mockBaseUrl,

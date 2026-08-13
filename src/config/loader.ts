@@ -124,8 +124,15 @@ function openConfigFile(configPath: string, flags: number, mode?: number, create
     try {
       assertSafeConfigParents(configPath);
       const currentConfigDir = fs.realpathSync.native(configDir);
-      const stats = fs.lstatSync(filePath);
-      if (currentConfigDir !== directory.path || stats.isSymbolicLink() || !stats.isFile()) {
+      const pathStats = fs.lstatSync(filePath);
+      const openedStats = fs.fstatSync(fileFd);
+      if (
+        currentConfigDir !== directory.path ||
+        pathStats.isSymbolicLink() ||
+        !pathStats.isFile() ||
+        openedStats.dev !== pathStats.dev ||
+        openedStats.ino !== pathStats.ino
+      ) {
         throw new Error(`Config path changed while opening: ${configPath}`);
       }
       return fileFd;

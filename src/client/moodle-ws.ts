@@ -280,6 +280,59 @@ export class MoodleDownloadError extends Error {
   }
 }
 
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const MAX_REDIRECTS = 5;
+
+function isAllowedOrigin(url: URL, allowedOrigin: URL): boolean {
+  return url.protocol === 'https:' &&
+    url.origin === allowedOrigin.origin &&
+    !url.username &&
+    !url.password;
+}
+
+async function fetchWithValidatedRedirects(
+  url: string,
+  init: RequestInit,
+  allowedOriginValue: string,
+): Promise<Response> {
+  const allowedOrigin = new URL(allowedOriginValue);
+  let currentUrl = new URL(url);
+
+  for (let redirectCount = 0; ; redirectCount++) {
+    if (!isAllowedOrigin(currentUrl, allowedOrigin)) {
+      throw new Error(`Redirect to disallowed host or origin: ${currentUrl.origin}`);
+    }
+
+    const response = await fetch(currentUrl.toString(), {
+      ...init,
+      redirect: 'manual',
+    });
+    if (!REDIRECT_STATUSES.has(response.status)) {
+      return response;
+    }
+
+    if (redirectCount >= MAX_REDIRECTS) {
+      throw new Error(`Too many redirects (limit: ${MAX_REDIRECTS})`);
+    }
+
+    const location = response.headers.get('location');
+    if (!location) {
+      throw new Error(`Redirect from ${currentUrl.origin} did not include a location`);
+    }
+
+    let nextUrl: URL;
+    try {
+      nextUrl = new URL(location, currentUrl);
+    } catch {
+      throw new Error('Redirect location is not a valid URL');
+    }
+    if (!isAllowedOrigin(nextUrl, allowedOrigin)) {
+      throw new Error(`Redirect to disallowed host or origin: ${nextUrl.origin}`);
+    }
+    currentUrl = nextUrl;
+  }
+}
+
 /**
  * Redact token from any string
  */
@@ -357,12 +410,7 @@ function isAllowedFileUrl(url: string, allowedOrigin: string): boolean {
   try {
     const parsed = new URL(url);
     const origin = new URL(allowedOrigin);
-    // Must be same origin (protocol + host)
-    if (parsed.protocol !== 'https:') return false;
-    if (parsed.hostname !== origin.hostname) return false;
-    // Reject username/password in URL
-    if (parsed.username || parsed.password) return false;
-    return true;
+    return isAllowedOrigin(parsed, origin);
   } catch {
     return false;
   }
@@ -440,14 +488,14 @@ export class MoodleClient {
 
         let response: Response;
         try {
-          response = await fetch(url, {
+          response = await fetchWithValidatedRedirects(url, {
             method: 'POST',
             headers: {
               'Content-Type': 'application/x-www-form-urlencoded',
             },
             body: body.toString(),
             signal: controller.signal,
-          });
+          }, this.config.baseUrl);
         } catch (fetchError) {
           clearTimeout(timeoutId);
           if (fetchError instanceof Error && fetchError.name === 'AbortError') {
@@ -555,11 +603,10 @@ export class MoodleClient {
 
     let response: Response;
     try {
-      response = await fetch(authUrl.toString(), {
+      response = await fetchWithValidatedRedirects(authUrl.toString(), {
         method: 'GET',
         signal: controller.signal,
-        redirect: 'follow',
-      });
+      }, this.config.baseUrl);
     } catch (err) {
       clearTimeout(timeoutId);
       if (err instanceof Error && err.name === 'AbortError') {
@@ -574,14 +621,10 @@ export class MoodleClient {
     if (response.url) {
       try {
         const finalUrl = new URL(response.url);
-        const allowedHost = new URL(this.config.baseUrl).hostname;
-        if (finalUrl.hostname !== allowedHost) {
+        if (!isAllowedOrigin(finalUrl, new URL(this.config.baseUrl))) {
           throw new MoodleDownloadError(
-            `Redirect to disallowed host: ${finalUrl.hostname}`
+            `Redirect to disallowed host or origin: ${finalUrl.origin}`
           );
-        }
-        if (finalUrl.username || finalUrl.password) {
-          throw new MoodleDownloadError('Redirect URL contains credentials');
         }
       } catch (err) {
         if (err instanceof MoodleDownloadError) throw err;
