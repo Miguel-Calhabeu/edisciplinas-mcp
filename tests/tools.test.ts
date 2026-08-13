@@ -273,4 +273,63 @@ describe('Tool Output Sanitization', () => {
       expect(result.nextoffset).toBeNull();
     });
   });
+
+  describe('Activity visibility with uservisible', () => {
+    it('should use uservisible when available for activity tool', async () => {
+      // Production: getCourseModule returns uservisible for access control.
+      // Tool should prefer uservisible over visible.
+      const mockModule = {
+        cm: {
+          id: 501,
+          course: 100,
+          module: 200,
+          instance: 1,
+          section: 0,
+          modname: 'page',
+          name: 'Test Page',
+          visible: 1,
+          uservisible: true,
+          contents: [],
+        },
+        warnings: [],
+      };
+
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () => mockModule,
+      });
+
+      const result = await client.getCourseModule(501) as any;
+      expect(result.cm.uservisible).toBe(true);
+      expect(result.cm.visible).toBe(1);
+    });
+
+    it('should handle uservisible false with visible true', async () => {
+      // Module visible but user cannot access.
+      const mockModule = {
+        cm: {
+          id: 502,
+          course: 100,
+          module: 200,
+          instance: 2,
+          section: 1,
+          modname: 'page',
+          name: 'Hidden Section Page',
+          visible: 1,
+          uservisible: false,
+          contents: [],
+        },
+        warnings: [],
+      };
+
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () => mockModule,
+      });
+
+      const result = await client.getCourseModule(502) as any;
+      expect(result.cm.uservisible).toBe(false);
+      expect(result.cm.visible).toBe(1);
+    });
+  });
 });

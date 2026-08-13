@@ -366,7 +366,7 @@ export function registerTools(server: McpServer, client: MoodleClient): void {
           type: cm.modname,
           cmid: cm.id,
           name: cm.name,
-          visible: toBool(cm.visible),
+          visible: cm.uservisible !== undefined ? cm.uservisible : toBool(cm.visible),
           uservisible: moduleInfo.cm.uservisible !== false,
           sourceUrl,
         };
@@ -555,12 +555,15 @@ export function registerTools(server: McpServer, client: MoodleClient): void {
             }],
           };
         } catch (err: any) {
-          // If function not available, fall back to enrolled-course filtering
-          if (err?.code === 'invalidfunctionname' || err?.code === 'invalidrecord') {
+          // If function not available or parameter error, fall back to enrolled-course filtering
+          if (err?.code === 'invalidfunctionname' || err?.code === 'invalidrecord' || err?.code === 'invalidparameter') {
             const result = await client.getEnrolledCourses('inprogress', 100, 0);
+            // Normalize for Unicode/diacritic-robust matching (Portuguese: Segurança = Seguranca)
+            const normalizeForSearch = (s: string) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+            const normalizedQuery = normalizeForSearch(query);
             const filtered = result.courses.filter(course => {
-              const searchStr = `${course.shortname} ${course.fullname}`.toLowerCase();
-              return searchStr.includes(query.toLowerCase());
+              const searchStr = `${course.shortname} ${course.fullname}`;
+              return normalizeForSearch(searchStr).includes(normalizedQuery);
             }).slice(0, limit);
 
             return {

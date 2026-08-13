@@ -640,4 +640,101 @@ describe('MoodleClient', () => {
       expect(result.nextoffset).toBeNull();
     });
   });
+
+  describe('getCourseModule', () => {
+    it('should accept uservisible field from production Moodle', async () => {
+      // Production returns uservisible for access control.
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          cm: {
+            id: 501,
+            course: 100,
+            module: 200,
+            instance: 1,
+            section: 0,
+            modname: 'page',
+            name: 'Test Page',
+            visible: 1,
+            uservisible: true,
+            contents: [],
+          },
+          warnings: [],
+        }),
+      });
+
+      const result = await client.getCourseModule(501) as any;
+      expect(result.cm.uservisible).toBe(true);
+      expect(result.cm.visible).toBe(1);
+    });
+
+    it('should accept uservisible false with visible true', async () => {
+      // Module visible but user cannot access (e.g., in hidden section).
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          cm: {
+            id: 502,
+            course: 100,
+            module: 200,
+            instance: 2,
+            section: 1,
+            modname: 'page',
+            name: 'Hidden Section Page',
+            visible: 1,
+            uservisible: false,
+            contents: [],
+          },
+          warnings: [],
+        }),
+      });
+
+      const result = await client.getCourseModule(502) as any;
+      expect(result.cm.uservisible).toBe(false);
+      expect(result.cm.visible).toBe(1);
+    });
+
+    it('should accept boolean visible in getCourseModule', async () => {
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          cm: {
+            id: 503,
+            course: 100,
+            module: 200,
+            instance: 3,
+            section: 0,
+            modname: 'label',
+            name: 'Test Label',
+            visible: true,
+            uservisible: true,
+            contents: [],
+          },
+          warnings: [],
+        }),
+      });
+
+      const result = await client.getCourseModule(503) as any;
+      expect(result.cm.visible).toBe(true);
+      expect(result.cm.uservisible).toBe(true);
+    });
+  });
+
+  describe('searchCourses', () => {
+    it('should return search results', async () => {
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          courses: [
+            { id: 100, shortname: 'MAC0110', fullname: 'Introdução à Computação', visible: 1 },
+          ],
+          warnings: [],
+        }),
+      });
+
+      const result = await client.searchCourses('Computação');
+      expect(result.courses).toHaveLength(1);
+      expect(result.courses[0].fullname).toBe('Introdução à Computação');
+    });
+  });
 });

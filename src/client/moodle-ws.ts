@@ -775,6 +775,7 @@ export class MoodleClient {
         deletioninprogress: z.number().optional(),
         downloadcontent: z.number().optional(),
         noviewlink: z.boolean().optional(),
+        uservisible: z.boolean().optional(),
         modname: z.string(),
         name: z.string(),
         url: z.string().optional(),
