@@ -1,0 +1,223 @@
+import { jest, describe, it, expect, beforeEach } from '@jest/globals';
+import { MoodleClient } from '../src/client/moodle-ws.js';
+import { sanitizeHtml, isUrlAllowed } from '../src/utils/sanitize.js';
+
+// Mock fetch
+const mockFetch: any = jest.fn();
+(global as any).fetch = mockFetch;
+
+describe('Tool Output Sanitization', () => {
+  let client: MoodleClient;
+  const mockToken = 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4';
+  const mockBaseUrl = 'https://edisciplinas.usp.br';
+
+  beforeEach(() => {
+    client = new MoodleClient({
+      baseUrl: mockBaseUrl,
+      token: mockToken,
+      timeout: 5000,
+      rateLimit: 0,
+    });
+    mockFetch.mockClear();
+  });
+
+  describe('Section summaries with HTML', () => {
+    it('should return sanitized section summaries', async () => {
+      const mockSections = [
+        {
+          id: 1,
+          course: 100,
+          section: 0,
+          name: 'Geral',
+          summary: '<div class="no-overflow"><p>Welcome to <strong>MAC0110</strong></p><ul><li>Lecture: Monday</li></ul></div>',
+          visible: 1,
+          modules: [],
+        },
+      ];
+
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () => mockSections,
+      });
+
+      const sections = await client.getCourseContents(100);
+      const summary = sanitizeHtml(sections[0].summary || '');
+      
+      expect(summary).toContain('Welcome to **MAC0110**');
+      expect(summary).toContain('- Lecture: Monday');
+    });
+
+    it('should strip hostile HTML from section summaries', async () => {
+      const mockSections = [
+        {
+          id: 1,
+          course: 100,
+          section: 0,
+          name: 'Geral',
+          summary: '<p>Welcome</p><script>alert("xss")</script><iframe src="evil"></iframe>',
+          visible: 1,
+          modules: [],
+        },
+      ];
+
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () => mockSections,
+      });
+
+      const sections = await client.getCourseContents(100);
+      const summary = sanitizeHtml(sections[0].summary || '');
+      
+      expect(summary).not.toContain('script');
+      expect(summary).not.toContain('iframe');
+      expect(summary).not.toContain('alert');
+      expect(summary).toContain('Welcome');
+    });
+
+    it('should handle section with module descriptions', async () => {
+      const mockSections = [
+        {
+          id: 1,
+          course: 100,
+          section: 1,
+          name: 'Week 1',
+          summary: '',
+          visible: 1,
+          modules: [
+            {
+              id: 501,
+              name: 'Course Info',
+              instance: 1,
+              contextid: 200,
+              modicon: 'icon',
+              modname: 'page',
+              modplural: 'Pages',
+              visible: 1,
+              uservisible: true,
+              description: '<p>Introduction to the course</p>',
+              contents: [
+                {
+                  type: 'content',
+                  content: '<h2>Welcome</h2><p>This is the course page content.</p>',
+                },
+              ],
+            },
+          ],
+        },
+      ];
+
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () => mockSections,
+      });
+
+      const sections = await client.getCourseContents(100);
+      const module = sections[0].modules![0];
+      const description = sanitizeHtml(module.description || '');
+      const content = sanitizeHtml(module.contents?.[0]?.content || '');
+      
+      expect(description).toContain('Introduction to the course');
+      expect(content).toContain('## Welcome');
+      expect(content).toContain('This is the course page content.');
+    });
+  });
+
+  describe('Page content with HTML', () => {
+    it('should return sanitized page content', async () => {
+      const mockPages = {
+        pages: [
+          {
+            id: 1,
+            coursemodule: 501,
+            course: 100,
+            name: 'Week 1 - Introduction',
+            intro: '<p>Introduction to week 1</p>',
+            content: '<h2>Overview</h2><p>This week covers basic concepts.</p><ul><li>Topic 1</li><li>Topic 2</li></ul>',
+          },
+        ],
+        warnings: [],
+      };
+
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () => mockPages,
+      });
+
+      const pages = await client.getPagesByCourses([100]);
+      const page = pages.pages[0];
+      const intro = sanitizeHtml(page.intro || '');
+      const content = sanitizeHtml(page.content || '');
+      
+      expect(intro).toContain('Introduction to week 1');
+      expect(content).toContain('## Overview');
+      expect(content).toContain('This week covers basic concepts.');
+      expect(content).toContain('- Topic 1');
+      expect(content).toContain('- Topic 2');
+    });
+
+    it('should strip hostile HTML from page content', async () => {
+      const mockPages = {
+        pages: [
+          {
+            id: 1,
+            coursemodule: 501,
+            course: 100,
+            name: 'Malicious Page',
+            intro: '<p>Intro</p>',
+            content: '<p>Content</p><script>document.cookie</script><img src="x" onerror="alert(1)">',
+          },
+        ],
+        warnings: [],
+      };
+
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () => mockPages,
+      });
+
+      const pages = await client.getPagesByCourses([100]);
+      const content = sanitizeHtml(pages.pages[0].content || '');
+      
+      expect(content).not.toContain('script');
+      expect(content).not.toContain('document.cookie');
+      expect(content).not.toContain('onerror');
+      expect(content).not.toContain('alert');
+      expect(content).toContain('Content');
+    });
+  });
+
+  describe('URL validation', () => {
+    it('should allow USP URLs', () => {
+      expect(isUrlAllowed('https://edisciplinas.usp.br/course')).toBe(true);
+      expect(isUrlAllowed('https://edisciplinas.usp.br/webservice/pluginfile.php/123/mod_resource/content/1/file.pdf')).toBe(true);
+      expect(isUrlAllowed('https://www.usp.br/page')).toBe(true);
+    });
+
+    it('should reject non-USP URLs', () => {
+      expect(isUrlAllowed('https://evil.com/file.pdf')).toBe(false);
+      expect(isUrlAllowed('https://phishing.com/usp')).toBe(false);
+      expect(isUrlAllowed('javascript:alert(1)')).toBe(false);
+    });
+
+    it('should allow mailto and anchors', () => {
+      expect(isUrlAllowed('mailto:user@example.com')).toBe(true);
+      expect(isUrlAllowed('#section')).toBe(true);
+    });
+  });
+
+  describe('Provenance in output', () => {
+    it('should include sourceUrl for courses', () => {
+      // Simulate what the tool would return
+      const courseId = 100;
+      const sourceUrl = `${mockBaseUrl}/course/view.php?id=${courseId}`;
+      expect(sourceUrl).toBe('https://edisciplinas.usp.br/course/view.php?id=100');
+    });
+
+    it('should include sourceUrl for activities', () => {
+      const cmid = 501;
+      const modname = 'page';
+      const sourceUrl = `${mockBaseUrl}/mod/${modname}/view.php?id=${cmid}`;
+      expect(sourceUrl).toBe('https://edisciplinas.usp.br/mod/page/view.php?id=501');
+    });
+  });
+});

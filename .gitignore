@@ -1,0 +1,7 @@
+node_modules/
+dist/
+*.js.map
+*.d.ts
+!jest.config.js
+.env
+config.json

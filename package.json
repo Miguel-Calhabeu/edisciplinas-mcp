@@ -1,0 +1,52 @@
+{
+  "name": "edisciplinas-mcp",
+  "version": "1.0.0",
+  "description": "MCP server for reading E-Disciplinas (USP Moodle) course content via Web Services API",
+  "type": "module",
+  "main": "dist/server.js",
+  "bin": {
+    "edisciplinas-mcp": "dist/server.js",
+    "edisciplinas-mcp-cli": "dist/cli.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/server.js",
+    "setup": "node dist/cli.js setup",
+    "status": "node dist/cli.js status",
+    "test": "node --experimental-vm-modules node_modules/.bin/jest",
+    "lint": "eslint src/",
+    "typecheck": "tsc --noEmit",
+    "clean": "rm -rf dist/",
+    "prepublishOnly": "npm run build && npm test"
+  },
+  "keywords": [
+    "mcp",
+    "moodle",
+    "edisciplinas",
+    "usp",
+    "lms",
+    "education"
+  ],
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.0.0",
+    "zod": "^3.22.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "typescript": "^5.3.0",
+    "jest": "^29.0.0",
+    "@types/jest": "^29.0.0",
+    "ts-jest": "^29.0.0"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "files": [
+    "dist/",
+    "README.md",
+    "LICENSE",
+    "SKILL.md"
+  ]
+}
