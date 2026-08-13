@@ -30,6 +30,40 @@ export type Config = z.infer<typeof ConfigSchema>;
 
 const CONFIG_DIR_NAME = 'edisciplinas';
 const CONFIG_FILE_NAME = 'config.json';
+const NO_FOLLOW_FLAG = process.platform === 'win32'
+  ? 0
+  : ((fs.constants as { O_NOFOLLOW?: number }).O_NOFOLLOW ?? 0);
+
+function assertSafeConfigPath(configPath: string): void {
+  let stats: fs.Stats;
+  try {
+    stats = fs.lstatSync(configPath);
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && (error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return;
+    }
+    throw error;
+  }
+
+  if (stats.isSymbolicLink()) {
+    throw new Error(
+      `Config file is a symlink: ${configPath}\n` +
+      'For security, use a regular file. Set EDISCIPLINAS_CONFIG to point to the actual file.'
+    );
+  }
+  if (!stats.isFile()) {
+    throw new Error(`Config path is not a regular file: ${configPath}`);
+  }
+}
+
+function readConfigFile(configPath: string): string {
+  const fd = fs.openSync(configPath, fs.constants.O_RDONLY | NO_FOLLOW_FLAG);
+  try {
+    return fs.readFileSync(fd, 'utf-8');
+  } finally {
+    fs.closeSync(fd);
+  }
+}
 
 /**
  * Get the default config directory path (platform-aware).
@@ -69,22 +103,9 @@ export function getConfigPath(): string {
 export function loadConfig(): Config {
   // 1. Try explicit config path or default platform path
   const configPath = getConfigPath();
+  assertSafeConfigPath(configPath);
 
   if (fs.existsSync(configPath)) {
-    // Validate it's a regular file (not symlink), when relevant
-    try {
-      const stats = fs.lstatSync(configPath);
-      if (stats.isSymbolicLink()) {
-        throw new Error(
-          `Config file is a symlink: ${configPath}\n` +
-          'For security, use a regular file. Set EDISCIPLINAS_CONFIG to point to the actual file.'
-        );
-      }
-    } catch (err) {
-      // lstatSync may fail on some platforms; proceed to read
-      if (err instanceof Error && err.message.includes('symlink')) throw err;
-    }
-
     // Check file permissions (should be 600) - meaningful on Unix only
     if (process.platform !== 'win32') {
       const stats = fs.statSync(configPath);
@@ -95,7 +116,7 @@ export function loadConfig(): Config {
     }
 
     try {
-      const raw = fs.readFileSync(configPath, 'utf-8');
+      const raw = readConfigFile(configPath);
       const data = JSON.parse(raw);
       return ConfigSchema.parse(data);
     } catch (error) {
@@ -130,17 +151,19 @@ export function loadConfig(): Config {
 export function saveConfig(config: Partial<Config>): void {
   const configPath = getConfigPath();
   const configDir = path.dirname(configPath);
+  assertSafeConfigPath(configPath);
 
   // Create directory if it doesn't exist
   if (!fs.existsSync(configDir)) {
     fs.mkdirSync(configDir, { recursive: true, mode: 0o700 });
   }
+  assertSafeConfigPath(configPath);
 
   // Load existing config if any
   let existing: Record<string, unknown> = {};
   if (fs.existsSync(configPath)) {
     try {
-      existing = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
+      existing = JSON.parse(readConfigFile(configPath));
     } catch {
       // Ignore parse errors
     }
@@ -151,10 +174,19 @@ export function saveConfig(config: Partial<Config>): void {
   const validated = ConfigSchema.parse(merged);
 
   // Write with restrictive permissions (no-op on Windows, documented)
-  fs.writeFileSync(configPath, JSON.stringify(validated, null, 2), {
-    mode: 0o600,
-    flag: 'w',
-  });
+  const fd = fs.openSync(
+    configPath,
+    fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC | NO_FOLLOW_FLAG,
+    0o600,
+  );
+  try {
+    fs.writeFileSync(fd, JSON.stringify(validated, null, 2), 'utf-8');
+    if (process.platform !== 'win32') {
+      fs.fchmodSync(fd, 0o600);
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
 }
 
 /**

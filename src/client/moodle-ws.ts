@@ -284,7 +284,7 @@ export class MoodleDownloadError extends Error {
  * Redact token from any string
  */
 function redactToken(str: string, token: string): string {
-  return str.replace(new RegExp(token, 'g'), '[REDACTED]');
+  return token ? str.split(token).join('[REDACTED]') : str;
 }
 
 /**
@@ -318,9 +318,14 @@ function deriveSafeFilename(url: string, contentDisposition?: string | null, ove
   name = name.replace(/\.\.+/g, '_');
   // Collapse multiple underscores
   name = name.replace(/_+/g, '_').replace(/^_|_$/g, '');
+  name = name.replace(/[ .]+$/g, '');
   // Ensure non-empty
   if (!name || name === '.' || name === '..') {
     name = 'download';
+  }
+  const baseName = name.split('.')[0].replace(/[ .]+$/g, '');
+  if (/^(?:CON|PRN|AUX|NUL|CLOCK\$|COM[1-9]|LPT[1-9])$/i.test(baseName)) {
+    name = `_${name}`;
   }
   // Cap length
   if (name.length > 200) {

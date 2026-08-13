@@ -29,6 +29,32 @@ function log(msg: string) {
   process.stderr.write(msg + '\n');
 }
 
+function hasTlsCertificateError(error: unknown): boolean {
+  const visited = new Set<object>();
+  let current: unknown = error;
+
+  while (current) {
+    if (typeof current === 'string') {
+      return /certificate|self-signed|unable to verify|(?:^|[_ -])(?:cert|tls|ssl)(?:$|[_ -])/i.test(current);
+    }
+    if (typeof current !== 'object' || visited.has(current)) {
+      return false;
+    }
+    visited.add(current);
+    const candidate = current as { message?: unknown; code?: unknown; cause?: unknown };
+    const details = [candidate.message, candidate.code]
+      .filter((value): value is string => typeof value === 'string')
+      .join(' ');
+
+    if (/certificate|self-signed|unable to verify|(?:^|[_ -])(?:cert|tls|ssl)(?:$|[_ -])/i.test(details)) {
+      return true;
+    }
+    current = candidate.cause;
+  }
+
+  return false;
+}
+
 async function setupCommand() {
   log('=== E-Disciplinas MCP Setup ===\n');
 
@@ -60,7 +86,6 @@ async function setupCommand() {
   try {
     const siteInfo = await client.getSiteInfo();
     log(`✓ Connected to site successfully`);
-    log(`✓ User ID: ${siteInfo.userid}`);
 
     // Check capabilities
     const functions = siteInfo.functions?.map(f => f.name) ?? [];
@@ -82,7 +107,10 @@ async function setupCommand() {
     }
   } catch (error: unknown) {
     log('\n✗ Connection failed');
-    if (error instanceof Error && 'code' in error) {
+    const tlsCertificateError = hasTlsCertificateError(error);
+    if (tlsCertificateError) {
+      log('  Error: TLS certificate validation failed. Check your network and CA configuration.');
+    } else if (error instanceof Error && 'code' in error) {
       const code = (error as { code: string }).code;
       log(`  Error code: ${code}`);
       switch (code) {
@@ -116,12 +144,9 @@ async function setupCommand() {
     }
 
     // Show actual error detail for TLS and network issues
-    if (error instanceof Error) {
-      const msg = error.message;
-      if (msg.includes('self-signed certificate') || msg.includes('SELF_SIGNED_CERT_IN_CHAIN') || msg.includes('certificate')) {
-        log('  Hint: If using a corporate proxy with TLS inspection, set NODE_EXTRA_CA_CERTS to the CA bundle path.');
-        log('  Example: export NODE_EXTRA_CA_CERTS=/path/to/ca-bundle.pem');
-      }
+    if (tlsCertificateError) {
+      log('  Hint: If using a corporate proxy with TLS inspection, set NODE_EXTRA_CA_CERTS to the CA bundle path.');
+      log('  Example: export NODE_EXTRA_CA_CERTS=/path/to/ca-bundle.pem');
     }
 
     const saveAnyway = await question('\nSave configuration anyway? (y/N): ');
@@ -210,7 +235,6 @@ async function validateCommand() {
     try {
       const siteInfo = await client.getSiteInfo();
       results.tokenValid = true;
-      results.userId = siteInfo.userid;
       results.functionCount = siteInfo.functions?.length ?? 0;
 
       const functions = siteInfo.functions?.map(f => f.name) ?? [];

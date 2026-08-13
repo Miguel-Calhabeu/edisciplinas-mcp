@@ -58,32 +58,22 @@ jobs:
           fetch-depth: 0
 
       - name: Scan for secrets
-        # Basic grep-based scan for common secret patterns
-        # Catches 32-char hex tokens, known credential patterns
         run: |
           echo "Scanning for potential secrets in tracked files..."
           FOUND=0
 
-          # Scan for hex tokens (32+ chars) in source, excluding test fixtures
-          if grep -rn --include='*.ts' --include='*.js' --include='*.json' --include='*.md' \
-            -E '[a-f0-9]{32,}' src/ tests/ --exclude='*.test.ts' 2>/dev/null | \
-            grep -v 'REDACTED' | grep -v 'token.*test' | grep -v '// ' | grep -v 'regex'; then
-            echo "WARNING: Potential hex tokens found in source files"
+          if git grep -n -I -i -E '(token|secret|password|api[_-]?key|wstoken)[^[:alnum:]]{0,20}[[:alnum:]]{32}([^[:alnum:]]|$)' -- ':!package-lock.json'; then
+            echo "Potential 32-character credential found"
             FOUND=1
           fi
 
-          # Scan for hardcoded URLs with credentials
-          if grep -rn --include='*.ts' --include='*.js' \
-            -E 'https?://[^@]*:[^@]*@' src/ tests/ 2>/dev/null; then
-            echo "WARNING: URLs with embedded credentials found"
+          if git grep -n -I -E 'https?://[^[:space:]@]+:[^[:space:]@]+@' -- ':!package-lock.json'; then
+            echo "URL with embedded credentials found"
             FOUND=1
           fi
 
-          # Scan for common env var secret patterns in source
-          if grep -rn --include='*.ts' --include='*.js' \
-            -E '(password|secret|api_key)\s*[:=]' src/ 2>/dev/null | \
-            grep -v 'never' | grep -v 'not' | grep -v '//' | grep -v 'schema'; then
-            echo "WARNING: Potential hardcoded secrets found"
+          if git grep -n -I -E '(^|[^[:alnum:]_])(password|secret|api[_-]?key)[[:space:]]*[:=]' -- ':!package-lock.json'; then
+            echo "Potential hardcoded secret assignment found"
             FOUND=1
           fi
 

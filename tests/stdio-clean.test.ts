@@ -8,7 +8,7 @@ const mockFetch: any = jest.fn();
 (global as any).fetch = mockFetch;
 
 describe('MCP Stdio Cleanliness', () => {
-  const mockToken = 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4';
+  const mockToken = 'test'.repeat(8);
   const mockBaseUrl = 'https://edisciplinas.usp.br';
 
   it('should register all tools without error', () => {

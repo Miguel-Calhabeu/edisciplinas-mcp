@@ -561,7 +561,7 @@ export function registerTools(server: McpServer, client: MoodleClient): void {
       fileUrl: z.string().url()
         .describe('File URL from get_activity_content or get_course_content response'),
       destDir: z.string().optional()
-        .describe('Custom destination directory (default: ~/.cache/edisciplinas-mcp/downloads)'),
+        .describe('Custom destination directory. Default: Linux $XDG_CACHE_HOME/edisciplinas-mcp/downloads (or ~/.cache), macOS ~/Library/Caches/edisciplinas-mcp/downloads, Windows %LOCALAPPDATA%/edisciplinas-mcp/downloads.'),
       filename: z.string().optional()
         .describe('Override filename for saved file'),
     },

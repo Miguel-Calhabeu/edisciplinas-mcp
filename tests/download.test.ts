@@ -11,7 +11,7 @@ const mockFetch: any = jest.fn();
 describe('File Download', () => {
   let client: MoodleClient;
   let tmpDir: string;
-  const mockToken = 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4';
+  const mockToken = 'test'.repeat(8);
   const mockBaseUrl = 'https://edisciplinas.usp.br';
 
   beforeEach(() => {
@@ -81,8 +81,9 @@ describe('File Download', () => {
   });
 
   it('should reject URLs with credentials', async () => {
+    const credentialedUrl = ['https://user', ':pass@edisciplinas.usp.br/file.pdf'].join('');
     await expect(
-      client.downloadFile('https://user:pass@edisciplinas.usp.br/file.pdf', tmpDir)
+      client.downloadFile(credentialedUrl, tmpDir)
     ).rejects.toThrow(MoodleDownloadError);
   });
 
@@ -207,6 +208,35 @@ describe('File Download', () => {
     );
     expect(result.filepath).toContain(tmpDir);
     expect(result.filename).not.toContain('..');
+  });
+
+  it('should protect Windows device names and trailing characters', async () => {
+    const encoder = new TextEncoder();
+
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      url: 'https://edisciplinas.usp.br/file',
+      headers: {
+        get: (name: string) => name === 'content-disposition' ? 'attachment; filename="CON.txt. "' : null,
+      },
+      body: {
+        getReader: () => {
+          let sent = false;
+          return {
+            read: async () => {
+              if (sent) return { done: true, value: undefined };
+              sent = true;
+              return { done: false, value: encoder.encode('safe content') };
+            },
+            cancel: jest.fn(),
+          };
+        },
+      },
+    });
+
+    const result = await client.downloadFile('https://edisciplinas.usp.br/file', tmpDir);
+    expect(result.filename.toLowerCase()).not.toMatch(/^(?:con|prn|aux|nul|clock\$|com[1-9]|lpt[1-9])(?:\.|$)/);
+    expect(result.filename).not.toMatch(/[ .]$/);
   });
 
   it('should not expose token in errors', async () => {

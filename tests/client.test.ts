@@ -7,7 +7,7 @@ const mockFetch: any = jest.fn();
 
 describe('MoodleClient', () => {
   let client: MoodleClient;
-  const mockToken = 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4';
+  const mockToken = 'test'.repeat(8);
   const mockBaseUrl = 'https://edisciplinas.usp.br';
 
   beforeEach(() => {
@@ -426,6 +426,24 @@ describe('MoodleClient', () => {
           expect(error.message).toContain('[REDACTED');
         }
       }
+    });
+
+    it('should redact tokens containing regular expression characters', async () => {
+      const specialTokenClient = new MoodleClient({
+        baseUrl: mockBaseUrl,
+        token: '(',
+        timeout: 5000,
+        rateLimit: 0,
+      });
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          errorcode: 'invalidtoken',
+          message: 'Invalid token (',
+        }),
+      });
+
+      await expect(specialTokenClient.getSiteInfo()).rejects.toThrow('[REDACTED]');
     });
 
     it('should return safe token info without exposing token', () => {

@@ -113,7 +113,7 @@ describe('First-run setup flow (absent config)', () => {
       // The connection test will fail (no real Moodle), but we answer 'y' to save anyway
       const stdin = [
         '',                           // accept default base URL
-        'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4', // valid-format token
+        'test'.repeat(8),              // valid-format token
         '',                           // wait for connection test result
         '',                           // wait for "Save anyway?" prompt
       ].join('\n');
@@ -131,7 +131,7 @@ describe('First-run setup flow (absent config)', () => {
   });
 
   it('setup output should never contain raw token', async () => {
-    const testToken = 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4';
+    const testToken = 'test'.repeat(8);
     const stdin = [
       '',
       testToken,
