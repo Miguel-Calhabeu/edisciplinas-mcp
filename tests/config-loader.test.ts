@@ -64,6 +64,20 @@ describe('Configuration storage', () => {
     expect(fs.existsSync(path.join(targetDir, 'config.json'))).toBe(false);
   });
 
+  it('does not create descendants through a symlinked config parent', () => {
+    if (process.platform === 'win32') return;
+
+    const targetDir = path.join(tempDir, 'target');
+    const linkedDir = path.join(tempDir, 'linked');
+    const configPath = path.join(linkedDir, 'new', 'config.json');
+    fs.mkdirSync(targetDir);
+    fs.symlinkSync(targetDir, linkedDir, 'dir');
+    process.env.EDISCIPLINAS_CONFIG = configPath;
+
+    expect(() => saveConfig({ token: 'b'.repeat(32) })).toThrow(/symlink/);
+    expect(fs.existsSync(path.join(targetDir, 'new'))).toBe(false);
+  });
+
   it('restores restrictive permissions on an existing Unix config', () => {
     if (process.platform === 'win32') return;
 

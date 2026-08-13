@@ -107,26 +107,23 @@ function resolveConfigDirectory(directoryPath: string): string {
 }
 
 function openDirectoryNoFollow(directoryPath: string, createMissing: boolean): OpenDirectory {
+  assertSafeConfigParents(path.join(directoryPath, CONFIG_FILE_NAME));
   const canonicalPath = resolveConfigDirectory(directoryPath);
 
   if (process.platform === 'win32') {
     if (createMissing) {
       fs.mkdirSync(canonicalPath, { recursive: true, mode: 0o700 });
     }
-    assertSafeConfigParents(path.join(directoryPath, CONFIG_FILE_NAME));
     return { path: fs.realpathSync.native(canonicalPath) };
   }
 
   if (createMissing) {
     fs.mkdirSync(canonicalPath, { recursive: true, mode: 0o700 });
   }
-  assertSafeConfigParents(path.join(directoryPath, CONFIG_FILE_NAME));
-
   const resolvedPath = fs.realpathSync.native(canonicalPath);
 
   const directoryFd = fs.openSync(resolvedPath, fs.constants.O_RDONLY | DIRECTORY_FLAG | NO_FOLLOW_FLAG);
   try {
-    fs.fchmodSync(directoryFd, 0o700);
     const openedStats = fs.fstatSync(directoryFd);
     const pathStats = fs.statSync(resolvedPath);
     const configuredPath = fs.realpathSync.native(directoryPath);
@@ -137,6 +134,7 @@ function openDirectoryNoFollow(directoryPath: string, createMissing: boolean): O
     ) {
       throw new Error(`Config directory changed while opening: ${directoryPath}`);
     }
+    fs.fchmodSync(directoryFd, 0o700);
     return { path: resolvedPath, fd: directoryFd };
   } catch (error) {
     fs.closeSync(directoryFd);

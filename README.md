@@ -263,6 +263,10 @@ Geralmente indica um de:
 
 Seu ambiente pode ter inspeção TLS. Veja a seção [TLS e redes corporativas](#tls-e-redes-corporativas).
 
+### O token ou meus dados pessoais ficam expostos?
+
+Não. O token fica no arquivo local de configuração e não é impresso pelo CLI; os comandos também não exibem identidade, nomes de disciplinas ou conteúdo. As requisições autenticadas são enviadas ao Moodle configurado, e downloads são gravados apenas no diretório escolhido.
+
 ### Quais moodle/plataformas são suportados?
 
 Testado com Moodle 4.2+ (E-Disciplinas / edisciplinas.usp.br). Usa a API padrão de Web Services do Moodle. Outros servidores Moodle com a mesma API devem funcionar, mas não são testados.
