@@ -626,8 +626,103 @@ describe('Tool Output Sanitization', () => {
       // Must have description from course contents
       expect(output.intro).toBeDefined();
       expect(output.intro.text).toContain('instructions');
-      // Must mark as partial
+      // Must mark as partial since dedicated had no match
       expect(output.partialContent).toBe(true);
+    });
+
+    it('should reproduce live label: course true/true, dedicated returns intro', async () => {
+      // Exact live scenario: dedicated label endpoint returns label with intro
+      // but wrong visibility. Course contents has true/true + description.
+      // Output must be true/true + dedicated intro.
+
+      const mockSections = [
+        {
+          id: 1,
+          course: 100,
+          section: 0,
+          name: 'Geral',
+          visible: 1,
+          modules: [
+            {
+              id: 6507188,
+              name: 'Aviso Importante',
+              instance: 1,
+              contextid: 200,
+              modicon: 'icon',
+              modname: 'label',
+              modplural: 'Labels',
+              visible: true,
+              uservisible: true,
+              description: '<p>Course announcement</p>',
+              contents: [],
+            },
+          ],
+        },
+      ];
+
+      // Core module returns wrong visibility
+      const mockModule = {
+        cm: {
+          id: 6507188,
+          course: 100,
+          module: 200,
+          instance: 1,
+          section: 0,
+          modname: 'label',
+          name: 'Aviso Importante',
+          visible: 0,
+          uservisible: false,
+          contents: [],
+        },
+        warnings: [],
+      };
+
+      // Dedicated label endpoint returns label with intro (matches cmid)
+      const mockLabels = {
+        labels: [
+          {
+            id: 1,
+            coursemodule: 6507188,
+            course: 100,
+            name: 'Aviso Importante',
+            intro: '<p>Important: please read this announcement</p>',
+            introformat: 1,
+            visible: 0,
+            section: 0,
+          },
+        ],
+        warnings: [],
+      };
+
+      mockFetch
+        .mockResolvedValueOnce({ ok: true, json: async () => mockSections })   // getCourseContents
+        .mockResolvedValueOnce({ ok: true, json: async () => mockModule })     // getCourseModule
+        .mockResolvedValueOnce({ ok: true, json: async () => mockLabels });    // getLabelsByCourses
+
+      const { registerTools } = await import('../src/tools/index.js');
+      const mockServer = {
+        registerTool: jest.fn(),
+      } as any;
+
+      let activityHandler: any;
+      mockServer.registerTool.mockImplementation((name: string, _config: any, handler: any) => {
+        if (name === 'edisciplinas_get_activity_content') {
+          activityHandler = handler;
+        }
+      });
+
+      registerTools(mockServer, client);
+      const result = await activityHandler({ courseId: 100, cmid: 6507188 });
+      const output = JSON.parse(result.content[0].text);
+
+      // CRITICAL: Must use course-content visibility (true/true), NOT dedicated label (0/false)
+      expect(output.visible).toBe(true);
+      expect(output.uservisible).toBe(true);
+      // Must have intro from dedicated label endpoint (enrichment)
+      expect(output.intro).toBeDefined();
+      expect(output.intro.text).toContain('Important');
+      // Must NOT be partial since dedicated enriched successfully
+      expect(output.partialContent).toBeUndefined();
     });
   });
 });
