@@ -65,7 +65,7 @@ jobs:
           test -f node_modules/edisciplinas-mcp/dist/cli.js
           test -e node_modules/.bin/edisciplinas-mcp
           env -u EDISCIPLINAS_CONFIG -u EDISCIPLINAS_TOKEN -u EDISCIPLINAS_BASE_URL \
-            node node_modules/edisciplinas-mcp/dist/cli.js setup </dev/null 2>cli.stderr || true
+            npx --no-install edisciplinas-mcp setup </dev/null 2>cli.stderr || true
           grep -q 'E-Disciplinas MCP Setup' cli.stderr
 
   secret-scan:

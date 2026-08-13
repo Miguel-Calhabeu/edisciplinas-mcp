@@ -260,11 +260,16 @@ describe('File Download', () => {
   });
 
   it('should handle network failure gracefully', async () => {
-    mockFetch.mockRejectedValueOnce(new Error('ECONNREFUSED'));
+    mockFetch.mockRejectedValueOnce(new Error(`ECONNREFUSED ${mockToken}`));
 
-    await expect(
-      client.downloadFile('https://edisciplinas.usp.br/file.pdf', tmpDir)
-    ).rejects.toThrow('Network error');
+    try {
+      await client.downloadFile('https://edisciplinas.usp.br/file.pdf', tmpDir);
+      fail('Should have thrown');
+    } catch (error) {
+      expect(error).toBeInstanceOf(MoodleDownloadError);
+      expect((error as Error).message).toContain('Network error');
+      expect((error as Error).message).not.toContain(mockToken);
+    }
   });
 
   it('should not overwrite existing files', async () => {

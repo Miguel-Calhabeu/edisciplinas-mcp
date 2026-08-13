@@ -42,6 +42,26 @@ function boundedText(text: string, limit: number = DEFAULT_MAX_HTML_CHARS): { te
   };
 }
 
+function redactSensitiveText(text: string): string {
+  return text.replace(/(?<![A-Za-z0-9])[A-Za-z0-9]{32}(?![A-Za-z0-9])/g, '[REDACTED_TOKEN]');
+}
+
+function redactUrl(url: string): string {
+  try {
+    const parsed = new URL(url);
+    parsed.username = '';
+    parsed.password = '';
+    for (const key of parsed.searchParams.keys()) {
+      if (/token|password|secret|credential|api[_-]?key/i.test(key)) {
+        parsed.searchParams.set(key, '[REDACTED_TOKEN]');
+      }
+    }
+    return redactSensitiveText(parsed.toString());
+  } catch {
+    return redactSensitiveText(url);
+  }
+}
+
 /**
  * Format error for MCP response, redacting secrets
  */
@@ -61,7 +81,7 @@ function formatError(error: unknown): { content: Array<{ type: 'text'; text: str
   }
 
   // Redact any potential tokens from error messages
-  message = message.replace(/[a-f0-9]{32,}/gi, '[REDACTED_TOKEN]');
+  message = redactSensitiveText(message);
 
   return {
     content: [{
@@ -150,7 +170,7 @@ export function registerTools(server: McpServer, client: MoodleClient): void {
             text: JSON.stringify({
               status: 'connected',
               connection: {
-                baseUrl: client.getBaseUrl(),
+                baseUrl: redactUrl(client.getBaseUrl()),
                 tokenConfigured: tokenInfo.configured,
                 tokenValid: tokenInfo.valid,
               },
@@ -587,8 +607,8 @@ export function registerTools(server: McpServer, client: MoodleClient): void {
             content: [{
               type: 'text' as const,
               text: JSON.stringify({
-                error: error.message,
-                fileUrl,
+                error: redactSensitiveText(error.message),
+                fileUrl: redactUrl(fileUrl),
               }, null, 2),
             }],
             isError: true,

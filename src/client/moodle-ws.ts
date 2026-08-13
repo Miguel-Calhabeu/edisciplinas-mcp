@@ -287,6 +287,20 @@ function redactToken(str: string, token: string): string {
   return token ? str.split(token).join('[REDACTED]') : str;
 }
 
+function normalizeBaseUrl(baseUrl: string): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(baseUrl);
+  } catch {
+    throw new Error('Moodle base URL must be a valid HTTPS URL');
+  }
+
+  if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.search || parsed.hash) {
+    throw new Error('Moodle base URL must use HTTPS without credentials or query parameters');
+  }
+  return baseUrl.replace(/\/+$/, '');
+}
+
 /**
  * Derive safe filename from URL or content-disposition
  */
@@ -380,7 +394,7 @@ export class MoodleClient {
 
   constructor(config: MoodleClientConfig) {
     this.config = {
-      baseUrl: config.baseUrl.replace(/\/$/, ''),
+      baseUrl: normalizeBaseUrl(config.baseUrl),
       token: config.token,
       timeout: config.timeout ?? 30000,
       maxRetries: config.maxRetries ?? 2,
@@ -551,7 +565,7 @@ export class MoodleClient {
       if (err instanceof Error && err.name === 'AbortError') {
         throw new MoodleTimeoutError(`File download timed out after ${this.config.timeout}ms`);
       }
-      throw new MoodleDownloadError(`Network error during download: ${err}`);
+      throw new MoodleDownloadError(redactToken(`Network error during download: ${err}`, this.config.token));
     } finally {
       clearTimeout(timeoutId);
     }

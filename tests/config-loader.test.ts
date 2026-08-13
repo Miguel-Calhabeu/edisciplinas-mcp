@@ -85,4 +85,20 @@ describe('Configuration storage', () => {
 
     expect(() => loadConfig()).toThrow(/32 alphanumeric characters/);
   });
+
+  it('rejects insecure environment base URLs at the config boundary', () => {
+    delete process.env.EDISCIPLINAS_CONFIG;
+    process.env.EDISCIPLINAS_TOKEN = 'a'.repeat(32);
+    process.env.EDISCIPLINAS_BASE_URL = 'http://edisciplinas.usp.br';
+
+    expect(() => loadConfig()).toThrow(/HTTPS/);
+  });
+
+  it('rejects credential-bearing environment base URLs', () => {
+    delete process.env.EDISCIPLINAS_CONFIG;
+    process.env.EDISCIPLINAS_TOKEN = 'a'.repeat(32);
+    process.env.EDISCIPLINAS_BASE_URL = 'https://user:password@edisciplinas.usp.br';
+
+    expect(() => loadConfig()).toThrow(/credentials/);
+  });
 });

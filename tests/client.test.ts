@@ -408,6 +408,17 @@ describe('MoodleClient', () => {
   });
 
   describe('security', () => {
+    it('should reject insecure or credential-bearing base URLs', () => {
+      expect(() => new MoodleClient({
+        baseUrl: 'http://edisciplinas.usp.br',
+        token: mockToken,
+      })).toThrow(/HTTPS/);
+      expect(() => new MoodleClient({
+        baseUrl: 'https://user:password@edisciplinas.usp.br',
+        token: mockToken,
+      })).toThrow(/credentials/);
+    });
+
     it('should redact token in error messages', async () => {
       mockFetch.mockResolvedValueOnce({
         ok: true,

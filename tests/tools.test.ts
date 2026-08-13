@@ -21,6 +21,34 @@ describe('Tool Output Sanitization', () => {
     mockFetch.mockClear();
   });
 
+  it('redacts alphanumeric tokens from generic and download errors', async () => {
+    const { registerTools } = await import('../src/tools/index.js');
+    const diagnosticServer = { registerTool: jest.fn() } as any;
+    let diagnosticHandler: any;
+    diagnosticServer.registerTool.mockImplementation((name: string, _config: any, handler: any) => {
+      if (name === 'edisciplinas_diagnose') diagnosticHandler = handler;
+    });
+    const unsafeClient = {
+      getSiteInfo: async () => { throw new Error(mockToken); },
+    } as any;
+
+    registerTools(diagnosticServer, unsafeClient);
+    const diagnosticResult = await diagnosticHandler();
+    expect(diagnosticResult.content[0].text).not.toContain(mockToken);
+
+    const downloadServer = { registerTool: jest.fn() } as any;
+    let downloadHandler: any;
+    downloadServer.registerTool.mockImplementation((name: string, _config: any, handler: any) => {
+      if (name === 'edisciplinas_download_file') downloadHandler = handler;
+    });
+    mockFetch.mockRejectedValueOnce(new Error('download failed'));
+    registerTools(downloadServer, client);
+    const downloadResult = await downloadHandler({
+      fileUrl: `https://edisciplinas.usp.br/file.pdf?token=${mockToken}`,
+    });
+    expect(downloadResult.content[0].text).not.toContain(mockToken);
+  });
+
   describe('Section summaries with HTML', () => {
     it('should return sanitized section summaries', async () => {
       const mockSections = [

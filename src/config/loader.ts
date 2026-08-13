@@ -19,7 +19,14 @@ import * as os from 'os';
 import { z } from 'zod';
 
 const ConfigSchema = z.object({
-  baseUrl: z.string().url().default('https://edisciplinas.usp.br'),
+  baseUrl: z.string().url().refine((value) => {
+    try {
+      const url = new URL(value);
+      return url.protocol === 'https:' && !url.username && !url.password && !url.search && !url.hash;
+    } catch {
+      return false;
+    }
+  }, 'Base URL must use HTTPS without credentials or query parameters').default('https://edisciplinas.usp.br'),
   token: z.string().regex(/^[a-zA-Z0-9]{32}$/, 'Token must be 32 alphanumeric characters'),
   timeout: z.number().min(1000).max(120000).default(30000),
   rateLimit: z.number().min(100).max(10000).default(1000),
@@ -33,10 +40,15 @@ const CONFIG_FILE_NAME = 'config.json';
 const NO_FOLLOW_FLAG = process.platform === 'win32'
   ? 0
   : ((fs.constants as { O_NOFOLLOW?: number }).O_NOFOLLOW ?? 0);
+const DIRECTORY_FLAG = (fs.constants as { O_DIRECTORY?: number }).O_DIRECTORY ?? 0;
 
 function isMissingPathError(error: unknown): boolean {
   return typeof error === 'object' && error !== null &&
     (error as NodeJS.ErrnoException).code === 'ENOENT';
+}
+
+function redactConfigUrl(url: string): string {
+  return url.replace(/(?<![A-Za-z0-9])[A-Za-z0-9]{32}(?![A-Za-z0-9])/g, '[REDACTED_TOKEN]');
 }
 
 function assertSafeConfigParents(configPath: string): void {
@@ -66,6 +78,78 @@ function assertSafeConfigParents(configPath: string): void {
   }
 }
 
+function openDirectoryNoFollow(directoryPath: string, createMissing: boolean): number {
+  if (process.platform === 'win32') {
+    if (createMissing) {
+      fs.mkdirSync(directoryPath, { recursive: true, mode: 0o700 });
+    }
+    assertSafeConfigParents(path.join(directoryPath, CONFIG_FILE_NAME));
+    return fs.openSync(directoryPath, fs.constants.O_RDONLY);
+  }
+
+  if (createMissing) {
+    fs.mkdirSync(directoryPath, { recursive: true, mode: 0o700 });
+  }
+  assertSafeConfigParents(path.join(directoryPath, CONFIG_FILE_NAME));
+
+  const expectedPath = path.resolve(directoryPath);
+  const resolvedPath = fs.realpathSync(directoryPath);
+  if (resolvedPath !== expectedPath) {
+    throw new Error(`Config directory is a symlink: ${directoryPath}`);
+  }
+
+  const directoryFd = fs.openSync(resolvedPath, fs.constants.O_RDONLY | DIRECTORY_FLAG | NO_FOLLOW_FLAG);
+  try {
+    const openedStats = fs.fstatSync(directoryFd);
+    const pathStats = fs.statSync(resolvedPath);
+    if (openedStats.dev !== pathStats.dev || openedStats.ino !== pathStats.ino) {
+      throw new Error(`Config directory changed while opening: ${directoryPath}`);
+    }
+    return directoryFd;
+  } catch (error) {
+    fs.closeSync(directoryFd);
+    throw error;
+  }
+}
+
+function openConfigFile(configPath: string, flags: number, mode?: number, createParents = false): number {
+  if (process.platform === 'win32') {
+    assertSafeConfigParents(configPath);
+    return fs.openSync(configPath, flags, mode);
+  }
+
+  const directoryFd = openDirectoryNoFollow(path.dirname(configPath), createParents);
+  try {
+    const directoryPath = path.resolve(path.dirname(configPath));
+    const filePath = path.join(directoryPath, path.basename(configPath));
+    const fileFd = fs.openSync(
+      filePath,
+      flags | NO_FOLLOW_FLAG,
+      mode,
+    );
+    try {
+      const openedFileStats = fs.fstatSync(fileFd);
+      const pathFileStats = fs.statSync(filePath);
+      const openedDirectoryStats = fs.fstatSync(directoryFd);
+      const pathDirectoryStats = fs.statSync(directoryPath);
+      if (
+        openedFileStats.dev !== pathFileStats.dev ||
+        openedFileStats.ino !== pathFileStats.ino ||
+        openedDirectoryStats.dev !== pathDirectoryStats.dev ||
+        openedDirectoryStats.ino !== pathDirectoryStats.ino
+      ) {
+        throw new Error(`Config file changed while opening: ${configPath}`);
+      }
+      return fileFd;
+    } catch (error) {
+      fs.closeSync(fileFd);
+      throw error;
+    }
+  } finally {
+    fs.closeSync(directoryFd);
+  }
+}
+
 function assertSafeConfigPath(configPath: string): void {
   let stats: fs.Stats;
   try {
@@ -88,8 +172,14 @@ function assertSafeConfigPath(configPath: string): void {
   }
 }
 
-function readConfigFile(configPath: string): string {
-  const fd = fs.openSync(configPath, fs.constants.O_RDONLY | NO_FOLLOW_FLAG);
+function readConfigFile(configPath: string): string | undefined {
+  let fd: number;
+  try {
+    fd = openConfigFile(configPath, fs.constants.O_RDONLY);
+  } catch (error) {
+    if (isMissingPathError(error)) return undefined;
+    throw error;
+  }
   try {
     return fs.readFileSync(fd, 'utf-8');
   } finally {
@@ -135,21 +225,24 @@ export function getConfigPath(): string {
 export function loadConfig(): Config {
   // 1. Try explicit config path or default platform path
   const configPath = getConfigPath();
-  assertSafeConfigParents(configPath);
   assertSafeConfigPath(configPath);
 
-  if (fs.existsSync(configPath)) {
+  const raw = readConfigFile(configPath);
+  if (raw !== undefined) {
     // Check file permissions (should be 600) - meaningful on Unix only
     if (process.platform !== 'win32') {
-      const stats = fs.statSync(configPath);
-      const mode = (stats.mode & 0o777).toString(8);
-      if (mode !== '600') {
-        process.stderr.write(`Warning: Config file has permissions ${mode}, expected 600\n`);
+      try {
+        const stats = fs.lstatSync(configPath);
+        const mode = (stats.mode & 0o777).toString(8);
+        if (mode !== '600') {
+          process.stderr.write(`Warning: Config file has permissions ${mode}, expected 600\n`);
+        }
+      } catch (error) {
+        if (!isMissingPathError(error)) throw error;
       }
     }
 
     try {
-      const raw = readConfigFile(configPath);
       const data = JSON.parse(raw);
       return ConfigSchema.parse(data);
     } catch (error) {
@@ -184,24 +277,18 @@ export function loadConfig(): Config {
 export function saveConfig(config: Partial<Config>): void {
   const configPath = getConfigPath();
   const configDir = path.dirname(configPath);
-  assertSafeConfigParents(configPath);
   assertSafeConfigPath(configPath);
 
-  // Create directory if it doesn't exist
-  if (!fs.existsSync(configDir)) {
-    fs.mkdirSync(configDir, { recursive: true, mode: 0o700 });
-  }
-  assertSafeConfigParents(configPath);
-  assertSafeConfigPath(configPath);
+  const directoryFd = openDirectoryNoFollow(configDir, true);
+  fs.closeSync(directoryFd);
 
   // Load existing config if any
   let existing: Record<string, unknown> = {};
-  if (fs.existsSync(configPath)) {
-    try {
-      existing = JSON.parse(readConfigFile(configPath));
-    } catch {
-      // Ignore parse errors
-    }
+  try {
+    const raw = readConfigFile(configPath);
+    if (raw !== undefined) existing = JSON.parse(raw);
+  } catch {
+    // Ignore parse errors
   }
 
   // Merge with new values
@@ -209,10 +296,11 @@ export function saveConfig(config: Partial<Config>): void {
   const validated = ConfigSchema.parse(merged);
 
   // Write with restrictive permissions (no-op on Windows, documented)
-  const fd = fs.openSync(
+  const fd = openConfigFile(
     configPath,
     fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC | NO_FOLLOW_FLAG,
     0o600,
+    false,
   );
   try {
     fs.writeFileSync(fd, JSON.stringify(validated, null, 2), 'utf-8');
@@ -240,7 +328,7 @@ export function getRedactedConfig(): Record<string, unknown> {
   try {
     const config = loadConfig();
     return {
-      baseUrl: config.baseUrl,
+      baseUrl: redactConfigUrl(config.baseUrl),
       tokenConfigured: true,
       tokenValid: /^[a-z0-9]{32}$/i.test(config.token),
       timeout: config.timeout,
