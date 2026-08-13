@@ -331,5 +331,33 @@ describe('Tool Output Sanitization', () => {
       expect(result.cm.uservisible).toBe(false);
       expect(result.cm.visible).toBe(1);
     });
+
+    it('should handle uservisible true with visible false', async () => {
+      // Edge case: user has special access to hidden module.
+      const mockModule = {
+        cm: {
+          id: 503,
+          course: 100,
+          module: 200,
+          instance: 3,
+          section: 0,
+          modname: 'page',
+          name: 'Special Access Page',
+          visible: 0,
+          uservisible: true,
+          contents: [],
+        },
+        warnings: [],
+      };
+
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () => mockModule,
+      });
+
+      const result = await client.getCourseModule(503) as any;
+      expect(result.cm.uservisible).toBe(true);
+      expect(result.cm.visible).toBe(0);
+    });
   });
 });

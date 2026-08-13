@@ -718,6 +718,32 @@ describe('MoodleClient', () => {
       expect(result.cm.visible).toBe(true);
       expect(result.cm.uservisible).toBe(true);
     });
+
+    it('should accept uservisible true with visible false (user can see hidden module)', async () => {
+      // Edge case: uservisible overrides visible for user-facing display.
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          cm: {
+            id: 504,
+            course: 100,
+            module: 200,
+            instance: 4,
+            section: 0,
+            modname: 'page',
+            name: 'Special Access Page',
+            visible: 0,
+            uservisible: true,
+            contents: [],
+          },
+          warnings: [],
+        }),
+      });
+
+      const result = await client.getCourseModule(504) as any;
+      expect(result.cm.uservisible).toBe(true);
+      expect(result.cm.visible).toBe(0);
+    });
   });
 
   describe('searchCourses', () => {

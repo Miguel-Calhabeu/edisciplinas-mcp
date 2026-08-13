@@ -361,13 +361,16 @@ export function registerTools(server: McpServer, client: MoodleClient): void {
           ? cm.url
           : `${client.getBaseUrl()}/mod/${cm.modname}/view.php?id=${cmid}`;
 
+        // Determine user-facing visibility: uservisible takes precedence
+        const userVisible = cm.uservisible !== undefined ? cm.uservisible : toBool(cm.visible);
+
         // Build response based on module type
         const baseInfo: Record<string, unknown> = {
           type: cm.modname,
           cmid: cm.id,
           name: cm.name,
-          visible: cm.uservisible !== undefined ? cm.uservisible : toBool(cm.visible),
-          uservisible: moduleInfo.cm.uservisible !== false,
+          visible: userVisible,
+          uservisible: userVisible,
           sourceUrl,
         };
 
@@ -408,6 +411,32 @@ export function registerTools(server: McpServer, client: MoodleClient): void {
             if (page) {
               if (page.intro) content.intro = boundedText(sanitizeHtml(page.intro));
               if (page.content) content.body = boundedText(sanitizeHtml(page.content));
+            } else {
+              // Fallback: locate module in course contents
+              const sections = await client.getCourseContents(courseId);
+              for (const section of sections) {
+                const mod = section.modules?.find(m => m.id === cmid);
+                if (mod) {
+                  if (mod.description) content.intro = boundedText(sanitizeHtml(mod.description));
+                  if (mod.contents && mod.contents.length > 0) {
+                    const htmlContent = mod.contents.find(c => c.type === 'content' && c.content);
+                    if (htmlContent?.content) content.body = boundedText(sanitizeHtml(htmlContent.content));
+                    // Also extract file metadata
+                    const fileEntries = mod.contents.filter(c => c.type === 'file' && c.filename);
+                    if (fileEntries.length > 0 && !content.files) {
+                      content.files = fileEntries.map(f => ({
+                        filename: f.filename,
+                        filepath: f.filepath,
+                        filesize: f.filesize,
+                        mimetype: f.mimetype,
+                        fileurl: f.fileurl && isUrlAllowed(f.fileurl) ? f.fileurl : null,
+                        timemodified: f.timemodified ? new Date(f.timemodified * 1000).toISOString() : null,
+                      }));
+                    }
+                  }
+                  break;
+                }
+              }
             }
           } catch {
             // Fall back to module info content
@@ -429,6 +458,29 @@ export function registerTools(server: McpServer, client: MoodleClient): void {
                   fileurl: f.fileurl && isUrlAllowed(f.fileurl) ? f.fileurl : null,
                 }));
               }
+            } else {
+              // Fallback: locate module in course contents
+              const sections = await client.getCourseContents(courseId);
+              for (const section of sections) {
+                const mod = section.modules?.find(m => m.id === cmid);
+                if (mod) {
+                  if (mod.description) content.intro = boundedText(sanitizeHtml(mod.description));
+                  if (mod.contents && mod.contents.length > 0) {
+                    const fileEntries = mod.contents.filter(c => c.type === 'file' && c.filename);
+                    if (fileEntries.length > 0) {
+                      content.files = fileEntries.map(f => ({
+                        filename: f.filename,
+                        filepath: f.filepath,
+                        filesize: f.filesize,
+                        mimetype: f.mimetype,
+                        fileurl: f.fileurl && isUrlAllowed(f.fileurl) ? f.fileurl : null,
+                        timemodified: f.timemodified ? new Date(f.timemodified * 1000).toISOString() : null,
+                      }));
+                    }
+                  }
+                  break;
+                }
+              }
             }
           } catch {
             // Fall back to module info content
@@ -449,6 +501,32 @@ export function registerTools(server: McpServer, client: MoodleClient): void {
                   mimetype: f.mimetype,
                   fileurl: f.fileurl && isUrlAllowed(f.fileurl) ? f.fileurl : null,
                 }));
+              }
+            } else {
+              // Fallback: locate module in course contents
+              const sections = await client.getCourseContents(courseId);
+              for (const section of sections) {
+                const mod = section.modules?.find(m => m.id === cmid);
+                if (mod) {
+                  if (mod.description) content.intro = boundedText(sanitizeHtml(mod.description));
+                  if (mod.contents && mod.contents.length > 0) {
+                    const htmlContent = mod.contents.find(c => c.type === 'content' && c.content);
+                    if (htmlContent?.content) content.body = boundedText(sanitizeHtml(htmlContent.content));
+                    // Also extract file metadata
+                    const fileEntries = mod.contents.filter(c => c.type === 'file' && c.filename);
+                    if (fileEntries.length > 0 && !content.files) {
+                      content.files = fileEntries.map(f => ({
+                        filename: f.filename,
+                        filepath: f.filepath,
+                        filesize: f.filesize,
+                        mimetype: f.mimetype,
+                        fileurl: f.fileurl && isUrlAllowed(f.fileurl) ? f.fileurl : null,
+                        timemodified: f.timemodified ? new Date(f.timemodified * 1000).toISOString() : null,
+                      }));
+                    }
+                  }
+                  break;
+                }
               }
             }
           } catch {
