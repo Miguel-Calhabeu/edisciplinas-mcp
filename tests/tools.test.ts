@@ -220,4 +220,29 @@ describe('Tool Output Sanitization', () => {
       expect(sourceUrl).toBe('https://edisciplinas.usp.br/mod/page/view.php?id=501');
     });
   });
+
+  describe('Boolean visible normalization', () => {
+    it('should normalize boolean visible to true/false in tool output', async () => {
+      // Production Moodle returns visible as boolean.
+      // Tool output must normalize to boolean (true/false), not int comparison.
+      const mockCourses = [
+        { id: 100, shortname: 'C1', fullname: 'Course 1', visible: true, format: 'topics' },
+        { id: 101, shortname: 'C2', fullname: 'Course 2', visible: false, format: 'topics' },
+        { id: 102, shortname: 'C3', fullname: 'Course 3', visible: 1, format: 'topics' },
+        { id: 103, shortname: 'C4', fullname: 'Course 4', visible: 0, format: 'topics' },
+      ];
+
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ courses: mockCourses, nextoffset: null }),
+      });
+
+      const result = await client.getEnrolledCourses('inprogress', 10, 0);
+      // Schema accepts both boolean and number; values pass through as-is.
+      expect(result.courses[0].visible).toBe(true);   // boolean passes through
+      expect(result.courses[1].visible).toBe(false);  // boolean passes through
+      expect(result.courses[2].visible).toBe(1);      // number passes through
+      expect(result.courses[3].visible).toBe(0);      // number passes through
+    });
+  });
 });

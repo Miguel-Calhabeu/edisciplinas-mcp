@@ -13,6 +13,13 @@ import { z } from 'zod';
 import * as fs from 'fs';
 import * as path from 'path';
 
+/**
+ * Moodle sometimes returns `visible` as int (0/1) and sometimes as boolean.
+ * Accept both at parse boundary; downstream normalizes via toBool().
+ * Rejects strings to avoid broad coercion.
+ */
+const booleanishToInt = z.union([z.number(), z.boolean()]).optional();
+
 // Moodle WS response schemas
 const MoodleErrorSchema = z.object({
   exception: z.string().optional(),
@@ -43,7 +50,7 @@ const MoodleCourseSchema = z.object({
   fullname: z.string(),
   displayname: z.string().optional(),
   idnumber: z.string().optional(),
-  visible: z.number().optional(),
+  visible: booleanishToInt,
   summary: z.string().optional(),
   summaryformat: z.number().optional(),
   format: z.string().optional(),
@@ -76,7 +83,7 @@ const MoodleSectionSchema = z.object({
   name: z.string().optional(),
   summary: z.string().optional(),
   summaryformat: z.number().optional(),
-  visible: z.number().optional(),
+  visible: booleanishToInt,
   availability: z.string().optional(),
   idnumber: z.string().optional(),
   sectionformatoptions: z.array(z.unknown()).optional(),
@@ -87,9 +94,9 @@ const MoodleSectionSchema = z.object({
     instance: z.number(),
     contextid: z.number(),
     description: z.string().optional(),
-    visible: z.number().optional(),
+    visible: booleanishToInt,
     uservisible: z.boolean().optional(),
-    visibleoncoursepage: z.number().optional(),
+    visibleoncoursepage: booleanishToInt,
     modicon: z.string(),
     modname: z.string(),
     modplural: z.string(),
@@ -158,7 +165,7 @@ const MoodlePageSchema = z.object({
     revision: z.number().optional(),
     timemodified: z.number().optional(),
     section: z.number().optional(),
-    visible: z.number().optional(),
+    visible: booleanishToInt,
     groupmode: z.number().optional(),
     groupingid: z.number().optional(),
   })),
@@ -190,7 +197,7 @@ const MoodleResourceSchema = z.object({
     revision: z.number().optional(),
     timemodified: z.number().optional(),
     section: z.number().optional(),
-    visible: z.number().optional(),
+    visible: booleanishToInt,
     groupmode: z.number().optional(),
     groupingid: z.number().optional(),
   })),
@@ -214,7 +221,7 @@ const MoodleLabelSchema = z.object({
       mimetype: z.string().optional(),
     })).optional(),
     section: z.number().optional(),
-    visible: z.number().optional(),
+    visible: booleanishToInt,
     groupmode: z.number().optional(),
     groupingid: z.number().optional(),
   })),
@@ -754,8 +761,8 @@ export class MoodleClient {
         added: z.number().optional(),
         score: z.number().optional(),
         indent: z.number().optional(),
-        visible: z.number().optional(),
-        visibleoncoursepage: z.number().optional(),
+        visible: booleanishToInt,
+        visibleoncoursepage: booleanishToInt,
         visibleold: z.number().optional(),
         groupmode: z.number().optional(),
         groupingid: z.number().optional(),

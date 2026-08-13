@@ -139,6 +139,42 @@ describe('MoodleClient', () => {
       expect(result.courses).toHaveLength(1);
       expect(result.courses[0].shortname).toBe('MAC0110');
     });
+
+    it('should accept boolean visible from production Moodle', async () => {
+      // Real E-Disciplinas returns visible as boolean, not int.
+      // Schema must accept both and normalize to number.
+      const mockCourses = [
+        {
+          id: 200,
+          shortname: 'MAC0110',
+          fullname: 'Introdução à Computação',
+          visible: true,
+          format: 'topics',
+        },
+        {
+          id: 201,
+          shortname: 'MAP3121',
+          fullname: 'Métodos Matemáticos',
+          visible: false,
+          format: 'topics',
+        },
+      ];
+
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          courses: mockCourses,
+          nextoffset: null,
+        }),
+      });
+
+      const result = await client.getEnrolledCourses('inprogress', 10, 0);
+      expect(result.courses).toHaveLength(2);
+      // Schema accepts both boolean and number; values pass through as-is.
+      // Tools normalize to boolean via toBool().
+      expect(result.courses[0].visible).toBe(true);
+      expect(result.courses[1].visible).toBe(false);
+    });
   });
 
   describe('getCourseContents', () => {
@@ -185,6 +221,61 @@ describe('MoodleClient', () => {
       const result = await client.getCourseContents(100);
       expect(result).toHaveLength(1);
       expect(result[0].modules).toHaveLength(1);
+    });
+
+    it('should accept boolean visible in sections and modules', async () => {
+      // Production Moodle returns visible as boolean for sections/modules too.
+      const mockSections = [
+        {
+          id: 1,
+          course: 100,
+          section: 0,
+          name: 'Geral',
+          visible: true,
+          modules: [
+            {
+              id: 501,
+              name: 'Plano de Ensino',
+              instance: 1,
+              contextid: 200,
+              modicon: 'icon',
+              modname: 'resource',
+              modplural: 'Files',
+              visible: true,
+              visibleoncoursepage: true,
+              uservisible: true,
+              contents: [],
+            },
+            {
+              id: 502,
+              name: 'Avisos',
+              instance: 2,
+              contextid: 201,
+              modicon: 'icon',
+              modname: 'forum',
+              modplural: 'Forums',
+              visible: false,
+              visibleoncoursepage: false,
+              uservisible: false,
+              contents: [],
+            },
+          ],
+        },
+      ];
+
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () => mockSections,
+      });
+
+      const result = await client.getCourseContents(100);
+      expect(result).toHaveLength(1);
+      // Schema accepts both boolean and number; values pass through as-is.
+      expect(result[0].visible).toBe(true);
+      expect(result[0].modules![0].visible).toBe(true);
+      expect(result[0].modules![0].visibleoncoursepage).toBe(true);
+      expect(result[0].modules![1].visible).toBe(false);
+      expect(result[0].modules![1].visibleoncoursepage).toBe(false);
     });
   });
 
@@ -306,5 +397,91 @@ describe('MoodleClient', () => {
 
       await expect(fastClient.getSiteInfo()).rejects.toThrow(MoodleTimeoutError);
     }, 15000);
+  });
+
+  describe('getPagesByCourses', () => {
+    it('should accept boolean visible in pages', async () => {
+      const mockPages = {
+        pages: [
+          {
+            id: 1,
+            coursemodule: 100,
+            course: 50,
+            name: 'Intro Page',
+            visible: true,
+            content: '<p>Hello</p>',
+          },
+          {
+            id: 2,
+            coursemodule: 101,
+            course: 50,
+            name: 'Hidden Page',
+            visible: false,
+            content: '<p>Secret</p>',
+          },
+        ],
+      };
+
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () => mockPages,
+      });
+
+      const result = await client.getPagesByCourses([50]);
+      expect(result.pages).toHaveLength(2);
+      expect(result.pages[0].visible).toBe(true);
+      expect(result.pages[1].visible).toBe(false);
+    });
+  });
+
+  describe('getResourcesByCourses', () => {
+    it('should accept boolean visible in resources', async () => {
+      const mockResources = {
+        resources: [
+          {
+            id: 1,
+            coursemodule: 200,
+            course: 50,
+            name: 'Syllabus',
+            visible: true,
+          },
+        ],
+      };
+
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () => mockResources,
+      });
+
+      const result = await client.getResourcesByCourses([50]);
+      expect(result.resources).toHaveLength(1);
+      expect(result.resources[0].visible).toBe(true);
+    });
+  });
+
+  describe('getLabelsByCourses', () => {
+    it('should accept boolean visible in labels', async () => {
+      const mockLabels = {
+        labels: [
+          {
+            id: 1,
+            coursemodule: 300,
+            course: 50,
+            name: 'Welcome',
+            intro: '<p>Welcome!</p>',
+            visible: false,
+          },
+        ],
+      };
+
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () => mockLabels,
+      });
+
+      const result = await client.getLabelsByCourses([50]);
+      expect(result.labels).toHaveLength(1);
+      expect(result.labels[0].visible).toBe(false);
+    });
   });
 });

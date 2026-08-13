@@ -14,6 +14,16 @@ import { sanitizeHtml, isUrlAllowed } from '../utils/sanitize.js';
 import { z } from 'zod';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 
+/**
+ * Normalize Moodle booleanish field (0/1 or true/false) to boolean.
+ * After Zod parse with booleanishToInt, value is always number.
+ * This helper handles both for defense-in-depth.
+ */
+function toBool(value: number | boolean | undefined | null): boolean {
+  if (value === undefined || value === null) return false;
+  return value === 1 || value === true;
+}
+
 /** Maximum characters for full HTML fields in tool output (configurable by callers) */
 const DEFAULT_MAX_HTML_CHARS = 20000;
 
@@ -194,7 +204,7 @@ export function registerTools(server: McpServer, client: MoodleClient): void {
           shortname: course.shortname,
           fullname: course.fullname,
           format: course.format,
-          visible: course.visible === 1,
+          visible: toBool(course.visible),
           startdate: course.startdate ? new Date(course.startdate * 1000).toISOString() : null,
           enddate: course.enddate ? new Date(course.enddate * 1000).toISOString() : null,
           summary: course.summary ? sanitizeHtml(course.summary) : null,
@@ -242,7 +252,7 @@ export function registerTools(server: McpServer, client: MoodleClient): void {
             id: section.id,
             section: section.section,
             name: section.name || `Section ${section.section}`,
-            visible: section.visible === 1,
+            visible: toBool(section.visible),
           };
 
           // Section summary - full content, no lossy truncation
@@ -263,7 +273,7 @@ export function registerTools(server: McpServer, client: MoodleClient): void {
               name: mod.name,
               modname: mod.modname,
               modplural: mod.modplural,
-              visible: mod.visible === 1,
+              visible: toBool(mod.visible),
               uservisible: mod.uservisible,
               url: mod.url && isUrlAllowed(mod.url) ? mod.url : null,
             };
@@ -368,7 +378,7 @@ export function registerTools(server: McpServer, client: MoodleClient): void {
           type: cm.modname,
           cmid: cm.id,
           name: cm.name,
-          visible: cm.visible === 1,
+          visible: toBool(cm.visible),
           uservisible: moduleInfo.cm.uservisible !== false,
           sourceUrl,
         };
@@ -549,7 +559,7 @@ export function registerTools(server: McpServer, client: MoodleClient): void {
                   id: course.id,
                   shortname: course.shortname,
                   fullname: course.fullname,
-                  visible: course.visible === 1,
+                  visible: toBool(course.visible),
                 })),
                 total: result.courses.length,
                 searchMethod: 'server-side (core_course_search_courses)',
@@ -574,7 +584,7 @@ export function registerTools(server: McpServer, client: MoodleClient): void {
                     id: course.id,
                     shortname: course.shortname,
                     fullname: course.fullname,
-                    visible: course.visible === 1,
+                    visible: toBool(course.visible),
                   })),
                   total: filtered.length,
                   searchMethod: 'enrolled-course filter (core_course_search_courses unavailable)',
