@@ -126,6 +126,7 @@ function openDirectoryNoFollow(directoryPath: string, createMissing: boolean): O
 
   const directoryFd = fs.openSync(resolvedPath, fs.constants.O_RDONLY | DIRECTORY_FLAG | NO_FOLLOW_FLAG);
   try {
+    fs.fchmodSync(directoryFd, 0o700);
     const openedStats = fs.fstatSync(directoryFd);
     const pathStats = fs.statSync(resolvedPath);
     const configuredPath = fs.realpathSync.native(directoryPath);

@@ -79,6 +79,17 @@ describe('Configuration storage', () => {
     expect(fs.statSync(configPath).mode & 0o777).toBe(0o600);
   });
 
+  it('hardens an existing Unix config directory', () => {
+    if (process.platform === 'win32') return;
+
+    const configDir = path.dirname(process.env.EDISCIPLINAS_CONFIG as string);
+    fs.chmodSync(configDir, 0o755);
+
+    saveConfig({ token: 'a'.repeat(32) });
+
+    expect(fs.statSync(configDir).mode & 0o777).toBe(0o700);
+  });
+
   it('updates an existing configuration', () => {
     saveConfig({ token: 'a'.repeat(32) });
     saveConfig({ token: 'b'.repeat(32) });
