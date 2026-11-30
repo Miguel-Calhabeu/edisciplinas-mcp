@@ -105,16 +105,18 @@ stdout: apenas protocolo MCP
 stderr: diagnósticos, avisos, status de conexão
 ```
 
-## As seis ferramentas
+## As onze ferramentas
+
+Todas as ferramentas incluem anotações MCP (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`) e redigem automaticamente tokens e credenciais de URLs e mensagens de erro.
 
 ### `edisciplinas_diagnose`
-Verifica status da conexão e capacidades disponíveis. Seguro para executar a qualquer momento. Retorna booleanos de capacidade — nunca expõe tokens.
+Verifica status da conexão e capacidades disponíveis (incluindo calendário, tarefas, fóruns e notas). Seguro para executar a qualquer momento. Retorna booleanos de capacidade — nunca expõe tokens.
 
 ### `edisciplinas_list_courses`
-Lista disciplinas em que você está matriculado, com filtro por período (em andamento, passadas, futuras, favoritas).
+Lista disciplinas em que você está matriculado, com filtro por período (`all`, `inprogress`, `past`, `future`, `favourites`), paginação corrigida, resumos sanitizados/limitados e indicadores de progresso quando disponíveis.
 
 ### `edisciplinas_get_course_content`
-Retorna a estrutura completa de uma disciplina: seções, módulos, atividades, arquivos e textos de disponibilidade. Inclui fallback genérico para tipos de módulo sem função WS dedicada (fórum, tarefa, questionário, etc.).
+Retorna a estrutura completa de uma disciplina: seções, módulos, atividades, arquivos e textos de disponibilidade. Suporta filtros opcionais por `sectionNumber` e `modname`, expõe `instance` dos módulos e inclui fallback genérico sem duplicação para tipos de módulo sem função WS dedicada.
 
 ### `edisciplinas_get_activity_content`
 Retorna conteúdo detalhado de uma atividade específica:
@@ -124,10 +126,25 @@ Retorna conteúdo detalhado de uma atividade específica:
 - **Outros tipos**: fallback genérico via `core_course_get_contents`
 
 ### `edisciplinas_download_file`
-Baixa um arquivo de um recurso. Validação de URL, limite de tamanho (padrão: 50MB), prevenção de path traversal, nome seguro derivado automaticamente.
+Baixa um arquivo de um recurso. Valida que a URL pertence a um endpoint `pluginfile` da origem HTTPS configurada do Moodle, restringe o destino (`destDir`) ao diretório padrão de downloads (rejeitando caminhos externos e symlinks), aplica limite de tamanho em streaming (padrão: 50MB) e deriva nome seguro automaticamente.
 
 ### `edisciplinas_search_courses`
-Pesquisa disciplinas por nome ou código. Tenta busca server-side primeiro; fallback para filtro de disciplinas matriculadas se a função não estiver disponível.
+Pesquisa disciplinas por nome ou código. Tenta busca server-side primeiro; faz fallback para filtro de disciplinas matriculadas se a função não estiver disponível ou estiver restrita.
+
+### `edisciplinas_get_upcoming_deadlines`
+Lista prazos e eventos de ação próximos (e opcionalmente atrasados) do calendário acadêmico, com filtro opcional por disciplina (`courseId`), janela de dias (`daysAhead`, padrão 14) e descrições HTML sanitizadas.
+
+### `edisciplinas_list_assignments`
+Lista tarefas (`mod_assign`) de uma disciplina específica ou de todas as disciplinas matriculadas, incluindo datas de entrega (`dueDate`), data limite (`cutoffDate`), descrições sanitizadas e URLs de anexos com tokens redigidos.
+
+### `edisciplinas_list_forums`
+Lista fóruns de uma disciplina específica ou de todas as disciplinas matriculadas, destacando fóruns de avisos (`type: "news"` / `isAnnouncements: true`) e sanitizando descrições.
+
+### `edisciplinas_list_forum_discussions`
+Lista tópicos/discussões de um fórum com paginação (`page`, `perPage`), prévia sanitizada das mensagens e omissão de dados pessoais desnecessários (e-mails e avatares de usuários).
+
+### `edisciplinas_get_forum_discussion`
+Lê todas as postagens de uma discussão específica do fórum, com mensagens HTML sanitizadas e limitadas e omissão de e-mails e avatares de autores.
 
 ## Configuração para clientes MCP
 

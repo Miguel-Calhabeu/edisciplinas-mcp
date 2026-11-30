@@ -593,11 +593,35 @@ describe('MoodleClient', () => {
         baseUrl: mockBaseUrl,
         token: mockToken,
         timeout: 100,
+        maxRetries: 0,
         rateLimit: 0,
       });
 
       await expect(fastClient.getSiteInfo()).rejects.toThrow(MoodleTimeoutError);
     }, 15000);
+
+    it('should time out if response.json() hangs past timeout', async () => {
+      mockFetch.mockImplementationOnce((_url: string, options: any) => Promise.resolve({
+        ok: true,
+        json: () => new Promise((_resolve, reject) => {
+          options?.signal?.addEventListener('abort', () => {
+            const error = new Error('The operation was aborted');
+            error.name = 'AbortError';
+            reject(error);
+          }, { once: true });
+        }),
+      }));
+
+      const fastClient = new MoodleClient({
+        baseUrl: mockBaseUrl,
+        token: mockToken,
+        timeout: 80,
+        maxRetries: 0,
+        rateLimit: 0,
+      });
+
+      await expect(fastClient.getSiteInfo()).rejects.toThrow(MoodleTimeoutError);
+    }, 10000);
   });
 
   describe('getPagesByCourses', () => {
@@ -834,6 +858,448 @@ describe('MoodleClient', () => {
       const result = await client.searchCourses('Computação');
       expect(result.courses).toHaveLength(1);
       expect(result.courses[0].fullname).toBe('Introdução à Computação');
+    });
+  });
+
+  describe('retry logic & error handling', () => {
+    it('should retry on MoodleTimeoutError and succeed on next attempt', async () => {
+      mockFetch
+        .mockImplementationOnce((_url: string, options: any) => new Promise((_resolve, reject) => {
+          options?.signal?.addEventListener('abort', () => {
+            const err = new Error('The operation was aborted');
+            err.name = 'AbortError';
+            reject(err);
+          }, { once: true });
+        }))
+        .mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({
+            userid: 1,
+            username: 'u',
+            fullname: 'U',
+            firstname: 'U',
+            lastname: 'L',
+            lang: 'pt_br',
+            siteurl: mockBaseUrl,
+          }),
+        });
+
+      const retryClient = new MoodleClient({
+        baseUrl: mockBaseUrl,
+        token: mockToken,
+        timeout: 60,
+        maxRetries: 1,
+        rateLimit: 0,
+      });
+
+      const info = await retryClient.getSiteInfo();
+      expect(info.userid).toBe(1);
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+    }, 10000);
+
+    it('should retry on Node fetch transient network errors via error.cause.code', async () => {
+      const fetchErr = new TypeError('fetch failed');
+      (fetchErr as any).cause = { code: 'ECONNRESET' };
+
+      mockFetch
+        .mockRejectedValueOnce(fetchErr)
+        .mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({
+            userid: 2,
+            username: 'u2',
+            fullname: 'U2',
+            firstname: 'U',
+            lastname: '2',
+            lang: 'pt_br',
+            siteurl: mockBaseUrl,
+          }),
+        });
+
+      const retryClient = new MoodleClient({
+        baseUrl: mockBaseUrl,
+        token: mockToken,
+        timeout: 5000,
+        maxRetries: 1,
+        rateLimit: 0,
+      });
+
+      const info = await retryClient.getSiteInfo();
+      expect(info.userid).toBe(2);
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+    }, 10000);
+
+    it('should not retry MoodleAuthError or ZodError', async () => {
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          errorcode: 'invalidtoken',
+          message: 'Invalid token',
+        }),
+      });
+
+      const retryClient = new MoodleClient({
+        baseUrl: mockBaseUrl,
+        token: mockToken,
+        maxRetries: 2,
+        rateLimit: 0,
+      });
+
+      await expect(retryClient.getSiteInfo()).rejects.toThrow(MoodleAuthError);
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+
+      mockFetch.mockClear();
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ unexpected: 'shape' }),
+      });
+
+      await expect(retryClient.getSiteInfo()).rejects.toThrow();
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+    });
+
+    it('should not retry non-JSON 200 responses', async () => {
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () => {
+          throw new SyntaxError('Unexpected token < in JSON');
+        },
+      });
+
+      await expect(client.getSiteInfo()).rejects.toThrow(SyntaxError);
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('rate limiter concurrency', () => {
+    it('should serialize concurrent requests atomically', async () => {
+      const callTimes: number[] = [];
+      mockFetch.mockImplementation(async () => {
+        callTimes.push(Date.now());
+        return {
+          ok: true,
+          json: async () => ({
+            userid: 1,
+            username: 'u',
+            fullname: 'U',
+            firstname: 'U',
+            lastname: 'L',
+            lang: 'pt_br',
+            siteurl: mockBaseUrl,
+          }),
+        };
+      });
+
+      const limitedClient = new MoodleClient({
+        baseUrl: mockBaseUrl,
+        token: mockToken,
+        rateLimit: 60,
+        maxRetries: 0,
+      });
+
+      await Promise.all([
+        limitedClient.getSiteInfo(),
+        limitedClient.getSiteInfo(),
+        limitedClient.getSiteInfo(),
+      ]);
+
+      expect(callTimes).toHaveLength(3);
+      // 3 calls spaced by 60ms -> span should be >= 100ms (allowing minor timer jitter)
+      expect(callTimes[2] - callTimes[0]).toBeGreaterThanOrEqual(95);
+    });
+  });
+
+  describe('redirect hygiene', () => {
+    it('should drain 3xx response bodies and reject when max redirects exceeded', async () => {
+      const cancelMock = jest.fn(async () => {});
+      mockFetch.mockResolvedValue({
+        status: 302,
+        headers: {
+          get: (name: string) => name.toLowerCase() === 'location'
+            ? `${mockBaseUrl}/webservice/rest/server.php`
+            : null,
+        },
+        body: { cancel: cancelMock },
+      });
+
+      await expect(client.getSiteInfo()).rejects.toThrow(/Too many redirects/);
+      // 5 redirects followed + 6th triggers limit => 6 calls, all bodies drained
+      expect(mockFetch).toHaveBeenCalledTimes(6);
+      expect(cancelMock).toHaveBeenCalledTimes(6);
+    });
+  });
+
+  describe('schema hardening & token redaction', () => {
+    it('should accept null progress, completed, and lastaccess in MoodleCourseSchema', async () => {
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          courses: [
+            {
+              id: 300,
+              shortname: 'MAT0111',
+              fullname: 'Cálculo I',
+              visible: 1,
+              progress: null,
+              completed: null,
+              lastaccess: null,
+            },
+          ],
+          nextoffset: null,
+        }),
+      });
+
+      const result = await client.getEnrolledCourses();
+      expect(result.courses[0].progress).toBeNull();
+      expect(result.courses[0].completed).toBeNull();
+      expect(result.courses[0].lastaccess).toBeNull();
+    });
+
+    it('should preserve fileurl in typed getCourseModule contents', async () => {
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          cm: {
+            id: 600,
+            course: 100,
+            module: 17,
+            instance: 10,
+            section: 1,
+            modname: 'resource',
+            name: 'Slide Deck',
+            visible: 1,
+            uservisible: true,
+            contents: [
+              {
+                type: 'file',
+                filename: 'slides.pdf',
+                fileurl: 'https://edisciplinas.usp.br/webservice/pluginfile.php/123/mod_resource/content/1/slides.pdf',
+              },
+            ],
+          },
+        }),
+      });
+
+      const result = await client.getCourseModule(600);
+      expect(result.cm.contents?.[0].fileurl).toBe(
+        'https://edisciplinas.usp.br/webservice/pluginfile.php/123/mod_resource/content/1/slides.pdf'
+      );
+    });
+
+    it('should redact exact token and regex token patterns via redactToken()', () => {
+      const customClient = new MoodleClient({
+        baseUrl: mockBaseUrl,
+        token: 'short-custom-secret!',
+        rateLimit: 0,
+      });
+
+      const other32 = 'a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6';
+      const input = `err short-custom-secret! url https://edisciplinas.usp.br/?wstoken=xyz123&token=abc other=${other32}`;
+      const redacted = customClient.redactToken(input);
+      expect(redacted).not.toContain('short-custom-secret!');
+      expect(redacted).not.toContain('xyz123');
+      expect(redacted).not.toContain('abc');
+      expect(redacted).not.toContain(other32);
+      expect(redacted).toContain('[REDACTED]');
+    });
+  });
+
+  describe('Tier 2 read-only Moodle 4.2+ methods', () => {
+    it('getUpcomingDeadlines should use core_calendar_get_action_events_by_timesort and filter by courseId', async () => {
+      const futureTs = Math.floor(Date.now() / 1000) + 3600;
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          events: [
+            {
+              id: 10,
+              name: 'Lista 1',
+              modulename: 'assign',
+              instance: 5,
+              eventtype: 'due',
+              timestart: futureTs,
+              timesort: futureTs,
+              course: { id: 100, shortname: 'MAC0110', fullname: 'Intro' },
+              extraMoodleField: 'preserved',
+            },
+            {
+              id: 11,
+              name: 'Prova 1',
+              modulename: 'quiz',
+              instance: 6,
+              eventtype: 'close',
+              timestart: futureTs,
+              timesort: futureTs,
+              course: { id: 200, shortname: 'MAT0111', fullname: 'Calc' },
+            },
+          ],
+          firstid: 10,
+          lastid: 11,
+        }),
+      });
+
+      const res = await client.getUpcomingDeadlines({ courseId: 100, daysAhead: 7, limit: 10 });
+      expect(res.source).toBe('action_events_by_timesort');
+      expect(res.events).toHaveLength(1);
+      expect(res.events[0].id).toBe(10);
+      expect((res.events[0] as any).extraMoodleField).toBe('preserved');
+
+      const sentBody = String(mockFetch.mock.calls[0][1].body);
+      expect(sentBody).toContain('wsfunction=core_calendar_get_action_events_by_timesort');
+    });
+
+    it('getUpcomingDeadlines should fall back to core_calendar_get_calendar_upcoming_view on accessexception', async () => {
+      const futureTs = Math.floor(Date.now() / 1000) + 7200;
+      mockFetch
+        .mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({
+            errorcode: 'accessexception',
+            message: 'Access control exception',
+          }),
+        })
+        .mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({
+            events: [
+              {
+                id: 21,
+                name: 'Entrega Projeto',
+                timestart: futureTs,
+                timesort: futureTs,
+                course: { id: 100, shortname: 'MAC0110' },
+              },
+              {
+                id: 22,
+                name: 'Outro Curso',
+                timestart: futureTs,
+                timesort: futureTs,
+                course: { id: 999, shortname: 'OTHER' },
+              },
+            ],
+          }),
+        });
+
+      const res = await client.getUpcomingDeadlines({ courseId: 100, daysAhead: 14 });
+      expect(res.source).toBe('calendar_upcoming_view');
+      expect(res.events).toHaveLength(1);
+      expect(res.events[0].name).toBe('Entrega Projeto');
+
+      const secondBody = String(mockFetch.mock.calls[1][1].body);
+      expect(secondBody).toContain('wsfunction=core_calendar_get_calendar_upcoming_view');
+      expect(secondBody).toContain('courseid=100');
+    });
+
+    it('getAssignments should call mod_assign_get_assignments with optional courseIds', async () => {
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          courses: [
+            {
+              id: 100,
+              shortname: 'MAC0110',
+              fullname: 'Intro',
+              assignments: [
+                {
+                  id: 50,
+                  cmid: 501,
+                  course: 100,
+                  name: 'EP1',
+                  duedate: 1800000000,
+                  intro: '<p>Faça o EP1</p>',
+                },
+              ],
+            },
+          ],
+          warnings: [],
+        }),
+      });
+
+      const res = await client.getAssignments([100, 200]);
+      expect(res.courses).toHaveLength(1);
+      expect(res.courses[0].assignments[0].name).toBe('EP1');
+
+      const sentBody = String(mockFetch.mock.calls[0][1].body);
+      expect(sentBody).toContain('wsfunction=mod_assign_get_assignments');
+      expect(sentBody).toContain('courseids%5B0%5D=100');
+      expect(sentBody).toContain('courseids%5B1%5D=200');
+    });
+
+    it('getForumsByCourses should call mod_forum_get_forums_by_courses', async () => {
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () => ([
+          {
+            id: 7,
+            course: 100,
+            type: 'news',
+            name: 'Avisos',
+            cmid: 301,
+            numdiscussions: 3,
+          },
+        ]),
+      });
+
+      const forums = await client.getForumsByCourses([100]);
+      expect(forums).toHaveLength(1);
+      expect(forums[0].name).toBe('Avisos');
+      expect(String(mockFetch.mock.calls[0][1].body)).toContain('wsfunction=mod_forum_get_forums_by_courses');
+    });
+
+    it('getForumDiscussions should call mod_forum_get_forum_discussions with pagination options', async () => {
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          discussions: [
+            {
+              id: 1001,
+              discussion: 88,
+              name: 'Calendário de Provas',
+              subject: 'Calendário de Provas',
+              numreplies: 2,
+              pinned: true,
+            },
+          ],
+          warnings: [],
+        }),
+      });
+
+      const res = await client.getForumDiscussions(7, { page: 0, perPage: 10 });
+      expect(res.discussions).toHaveLength(1);
+      expect(res.discussions[0].discussion).toBe(88);
+
+      const sentBody = String(mockFetch.mock.calls[0][1].body);
+      expect(sentBody).toContain('wsfunction=mod_forum_get_forum_discussions');
+      expect(sentBody).toContain('forumid=7');
+      expect(sentBody).toContain('page=0');
+      expect(sentBody).toContain('perpage=10');
+    });
+
+    it('getDiscussionPosts should call mod_forum_get_discussion_posts', async () => {
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          posts: [
+            {
+              id: 5001,
+              subject: 'Calendário de Provas',
+              message: '<p>P1 dia 10</p>',
+              author: { id: 42, fullname: 'Prof. Silva' },
+              parentid: null,
+              timecreated: 1700000000,
+              urls: { view: 'https://edisciplinas.usp.br/mod/forum/discuss.php?d=88#p5001' },
+            },
+          ],
+          forumid: 7,
+          courseid: 100,
+        }),
+      });
+
+      const res = await client.getDiscussionPosts(88);
+      expect(res.posts).toHaveLength(1);
+      expect(res.posts[0].author?.fullname).toBe('Prof. Silva');
+      expect(String(mockFetch.mock.calls[0][1].body)).toContain('wsfunction=mod_forum_get_discussion_posts');
+      expect(String(mockFetch.mock.calls[0][1].body)).toContain('discussionid=88');
     });
   });
 });

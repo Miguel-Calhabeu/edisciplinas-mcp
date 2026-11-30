@@ -2,7 +2,8 @@ import { describe, it, expect, beforeEach, afterEach } from '@jest/globals';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { loadConfig, saveConfig } from '../src/config/loader.js';
+import { z } from 'zod';
+import { loadConfig, saveConfig, redactToken } from '../src/config/loader.js';
 
 describe('Configuration storage', () => {
   let tempDir: string;
@@ -140,5 +141,53 @@ describe('Configuration storage', () => {
     process.env.EDISCIPLINAS_BASE_URL = ['https://user', ':password@edisciplinas.usp.br'].join('');
 
     expect(() => loadConfig()).toThrow(/credentials/);
+  });
+
+  it('writes configuration atomically without leaving sibling temp files', () => {
+    const configPath = process.env.EDISCIPLINAS_CONFIG as string;
+    const configDir = path.dirname(configPath);
+
+    saveConfig({ token: 'a'.repeat(32) });
+    saveConfig({ token: 'b'.repeat(32), timeout: 15000 });
+
+    const entries = fs.readdirSync(configDir);
+    expect(entries).toEqual(['config.json']);
+
+    const loaded = loadConfig();
+    expect(loaded.token).toBe('b'.repeat(32));
+    expect(loaded.timeout).toBe(15000);
+  });
+
+  it('sanitizes ZodError on environment variable fallback without leaking secrets', () => {
+    process.env.EDISCIPLINAS_CONFIG = path.join(tempDir, 'missing.json');
+    const badToken = 'not-a-valid-32-char-secret-token!';
+    process.env.EDISCIPLINAS_TOKEN = badToken;
+    process.env.EDISCIPLINAS_BASE_URL = 'https://user:supersecret@edisciplinas.usp.br';
+
+    let thrown: unknown;
+    try {
+      loadConfig();
+    } catch (error) {
+      thrown = error;
+    }
+
+    expect(thrown).toBeInstanceOf(Error);
+    expect(thrown).not.toBeInstanceOf(z.ZodError);
+    const message = (thrown as Error).message;
+    expect(message).toContain('Invalid configuration:');
+    expect(message).not.toContain(badToken);
+    expect(message).not.toContain('supersecret');
+  });
+
+  it('redacts exact tokens, query parameter tokens, and 32-char tokens', () => {
+    const exactToken = 'AbCdEf0123456789AbCdEf0123456789';
+    const otherToken = 'z'.repeat(32);
+    const text = `Failed https://edisciplinas.usp.br/ws?wstoken=shortsecret&token=${exactToken} err ${otherToken}`;
+
+    const redacted = redactToken(text, exactToken);
+    expect(redacted).not.toContain(exactToken);
+    expect(redacted).not.toContain(otherToken);
+    expect(redacted).not.toContain('shortsecret');
+    expect(redacted).toContain('[REDACTED_TOKEN]');
   });
 });

@@ -13,6 +13,7 @@
  * Override: EDISCIPLINAS_CONFIG env var (validated as regular file, non-symlink)
  */
 
+import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
@@ -50,8 +51,27 @@ function isMissingPathError(error: unknown): boolean {
     (error as NodeJS.ErrnoException).code === 'ENOENT';
 }
 
+export function redactToken(text: string, token?: string): string {
+  let redacted = token ? text.split(token).join('[REDACTED_TOKEN]') : text;
+  redacted = redacted.replace(/([?&](?:wstoken|token)=)[^&\s]+/gi, '$1[REDACTED_TOKEN]');
+  redacted = redacted.replace(/(?<![A-Za-z0-9])[A-Za-z0-9]{32}(?![A-Za-z0-9])/g, '[REDACTED_TOKEN]');
+  return redacted;
+}
+
 function redactConfigUrl(url: string): string {
-  return url.replace(/(?<![A-Za-z0-9])[A-Za-z0-9]{32}(?![A-Za-z0-9])/g, '[REDACTED_TOKEN]');
+  return redactToken(url);
+}
+
+function parseConfig(data: unknown): Config {
+  try {
+    return ConfigSchema.parse(data);
+  } catch (error) {
+    if (error instanceof z.ZodError) {
+      const issues = error.issues.map(i => `  - ${i.path.join('.')}: ${i.message}`).join('\n');
+      throw new Error(`Invalid configuration:\n${redactToken(issues)}`);
+    }
+    throw error;
+  }
 }
 
 function isBenignMacAlias(directoryPath: string): boolean {
@@ -253,20 +273,73 @@ function readConfigFile(configPath: string): string | undefined {
 }
 
 function writeConfigFile(configPath: string, content: string): void {
-  const fd = openConfigFile(
-    configPath,
-    fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC | NO_FOLLOW_FLAG,
-    0o600,
-    false,
+  const configDir = path.dirname(configPath);
+  const directory = openDirectoryNoFollow(configDir, false);
+  const baseName = path.basename(configPath);
+  const targetPath = path.join(directory.path, baseName);
+  const tempPath = path.join(
+    directory.path,
+    `.${baseName}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`,
   );
+
+  let fd: number | undefined;
+  let tempCreated = false;
   try {
+    assertSafeConfigPath(targetPath);
+
+    fd = fs.openSync(
+      tempPath,
+      fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | NO_FOLLOW_FLAG,
+      0o600,
+    );
+    tempCreated = true;
+
     if (process.platform !== 'win32') {
       fs.fchmodSync(fd, 0o600);
     }
-    fs.ftruncateSync(fd, 0);
+
     fs.writeFileSync(fd, content, 'utf-8');
-  } finally {
+    fs.fsyncSync(fd);
     fs.closeSync(fd);
+    fd = undefined;
+
+    assertSafeConfigParents(configPath);
+    assertSafeConfigPath(targetPath);
+
+    if (fs.realpathSync.native(configDir) !== directory.path) {
+      throw new Error(`Config directory changed while writing: ${configPath}`);
+    }
+
+    if (directory.fd !== undefined) {
+      const openedDirStats = fs.fstatSync(directory.fd);
+      const pathDirStats = fs.statSync(directory.path);
+      if (openedDirStats.dev !== pathDirStats.dev || openedDirStats.ino !== pathDirStats.ino) {
+        throw new Error(`Config directory changed while writing: ${configPath}`);
+      }
+    }
+
+    fs.renameSync(tempPath, targetPath);
+    tempCreated = false;
+  } catch (error) {
+    if (fd !== undefined) {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        // Ignore close errors during cleanup
+      }
+    }
+    if (tempCreated) {
+      try {
+        fs.unlinkSync(tempPath);
+      } catch {
+        // Ignore unlink errors during cleanup
+      }
+    }
+    throw error;
+  } finally {
+    if (directory.fd !== undefined) {
+      fs.closeSync(directory.fd);
+    }
   }
 }
 
@@ -330,16 +403,8 @@ export function loadConfig(): Config {
       }
     }
 
-    try {
-      const data = JSON.parse(raw);
-      return ConfigSchema.parse(data);
-    } catch (error) {
-      if (error instanceof z.ZodError) {
-        const issues = error.issues.map(i => `  - ${i.path.join('.')}: ${i.message}`).join('\n');
-        throw new Error(`Invalid configuration:\n${issues}`);
-      }
-      throw error;
-    }
+    const data = JSON.parse(raw);
+    return parseConfig(data);
   }
 
   // 2. Fall back to env var token
@@ -349,7 +414,7 @@ export function loadConfig(): Config {
       baseUrl: process.env.EDISCIPLINAS_BASE_URL || 'https://edisciplinas.usp.br',
       token: envToken,
     };
-    return ConfigSchema.parse(envConfig);
+    return parseConfig(envConfig);
   }
 
   // 3. Nothing found
@@ -381,7 +446,7 @@ export function saveConfig(config: Partial<Config>): void {
 
   // Merge with new values
   const merged = { ...existing, ...config };
-  const validated = ConfigSchema.parse(merged);
+  const validated = parseConfig(merged);
 
   writeConfigFile(configPath, JSON.stringify(validated, null, 2));
 }
