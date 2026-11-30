@@ -59,12 +59,12 @@ const MoodleCourseSchema = z.object({
   lang: z.string().optional(),
   enablecompletion: z.number().optional(),
   category: z.number().optional(),
-  progress: z.number().optional(),
-  completed: z.boolean().optional(),
+  progress: z.number().nullable().optional(),
+  completed: z.boolean().nullable().optional(),
   startdate: z.number().optional(),
   enddate: z.number().optional(),
   marker: z.number().optional(),
-  lastaccess: z.number().optional(),
+  lastaccess: z.number().nullable().optional(),
   isfavourite: z.boolean().optional(),
   hidden: z.boolean().optional(),
   overviewfiles: z.array(z.object({
@@ -229,6 +229,243 @@ const MoodleLabelSchema = z.object({
   warnings: z.array(z.unknown()).optional(),
 });
 
+const MoodleCourseModuleSchema = z.object({
+  cm: z.object({
+    id: z.number(),
+    course: z.number(),
+    module: z.number(),
+    instance: z.number(),
+    section: z.number(),
+    idnumber: z.string().optional(),
+    added: z.number().optional(),
+    score: z.number().optional(),
+    indent: z.number().optional(),
+    visible: booleanishToInt,
+    visibleoncoursepage: booleanishToInt,
+    visibleold: z.number().optional(),
+    groupmode: z.number().optional(),
+    groupingid: z.number().optional(),
+    completion: z.number().optional(),
+    completiongradeitemnumber: z.unknown().optional(),
+    completionview: z.number().optional(),
+    completionexpected: z.number().optional(),
+    showdescription: z.number().optional(),
+    availability: z.string().optional(),
+    deletioninprogress: z.number().optional(),
+    downloadcontent: z.number().optional(),
+    noviewlink: z.boolean().optional(),
+    uservisible: z.boolean().optional(),
+    modname: z.string(),
+    name: z.string(),
+    url: z.string().optional(),
+    icon: z.string().optional(),
+    iconcomponent: z.string().optional(),
+    onclick: z.string().optional(),
+    afterlink: z.string().nullable().optional(),
+    customdata: z.string().optional(),
+    contents: z.array(z.object({
+      type: z.string(),
+      filename: z.string().optional(),
+      filepath: z.string().nullable().optional(),
+      filesize: z.number().optional(),
+      fileurl: z.string().optional(),
+      content: z.string().optional(),
+      timecreated: z.number().nullable().optional(),
+      timemodified: z.number().optional(),
+      sortorder: z.number().nullable().optional(),
+      mimetype: z.string().optional(),
+      isexternalfile: z.boolean().optional(),
+      userid: z.number().nullable().optional(),
+      author: z.string().nullable().optional(),
+      license: z.string().nullable().optional(),
+      tags: z.array(z.unknown()).optional(),
+      id: z.number().optional(),
+      html: z.string().optional(),
+    })).optional(),
+    contentsinfo: z.object({
+      filescount: z.number(),
+      filessize: z.number(),
+      lastmodified: z.number().optional(),
+      mimetypes: z.array(z.string()).optional(),
+      repositorytype: z.string().optional(),
+    }).optional(),
+  }),
+  warnings: z.array(z.unknown()).optional(),
+});
+
+// Tier 2 Moodle 4.2+ read-only WS schemas (passthrough for minor version resilience)
+const MoodleFileAttachmentSchema = z.object({
+  filename: z.string().optional(),
+  filepath: z.string().nullable().optional(),
+  filesize: z.number().optional(),
+  fileurl: z.string().optional(),
+  timemodified: z.number().optional(),
+  mimetype: z.string().optional(),
+  isexternalfile: z.boolean().optional(),
+}).passthrough();
+
+const MoodleCalendarEventSchema = z.object({
+  id: z.number(),
+  name: z.string(),
+  description: z.string().nullable().optional(),
+  descriptionformat: z.number().nullable().optional(),
+  location: z.string().nullable().optional(),
+  modulename: z.string().nullable().optional(),
+  instance: z.number().nullable().optional(),
+  eventtype: z.string().optional(),
+  timestart: z.number(),
+  timeduration: z.number().optional(),
+  timesort: z.number().optional(),
+  timemodified: z.number().optional(),
+  overdue: z.boolean().optional(),
+  visible: booleanishToInt,
+  url: z.string().nullable().optional(),
+  courseid: z.number().nullable().optional(),
+  course: z.object({
+    id: z.number(),
+    fullname: z.string().optional(),
+    shortname: z.string().optional(),
+    viewurl: z.string().optional(),
+  }).passthrough().nullable().optional(),
+  action: z.object({
+    name: z.string().optional(),
+    url: z.string().optional(),
+    itemcount: z.number().optional(),
+    actionable: z.boolean().optional(),
+  }).passthrough().nullable().optional(),
+}).passthrough();
+
+const MoodleActionEventsByTimesortSchema = z.object({
+  events: z.array(MoodleCalendarEventSchema),
+  firstid: z.number().optional(),
+  lastid: z.number().optional(),
+}).passthrough();
+
+const MoodleCalendarUpcomingViewSchema = z.object({
+  events: z.array(MoodleCalendarEventSchema),
+}).passthrough();
+
+const MoodleAssignmentSchema = z.object({
+  id: z.number(),
+  cmid: z.number(),
+  course: z.number(),
+  name: z.string(),
+  nosubmissions: z.number().optional(),
+  submissiondrafts: z.number().optional(),
+  duedate: z.number().optional(),
+  allowsubmissionsfromdate: z.number().optional(),
+  grade: z.number().optional(),
+  timemodified: z.number().optional(),
+  cutoffdate: z.number().optional(),
+  gradingduedate: z.number().optional(),
+  intro: z.string().optional(),
+  introformat: z.number().optional(),
+  introfiles: z.array(MoodleFileAttachmentSchema).optional(),
+  introattachments: z.array(MoodleFileAttachmentSchema).optional(),
+  activity: z.string().optional(),
+  activityformat: z.number().optional(),
+  teamsubmission: z.number().optional(),
+  maxattempts: z.number().optional(),
+}).passthrough();
+
+const MoodleAssignmentCourseSchema = z.object({
+  id: z.number(),
+  fullname: z.string().optional(),
+  shortname: z.string().optional(),
+  timemodified: z.number().optional(),
+  assignments: z.array(MoodleAssignmentSchema),
+}).passthrough();
+
+const MoodleAssignmentsResponseSchema = z.object({
+  courses: z.array(MoodleAssignmentCourseSchema),
+  warnings: z.array(z.unknown()).optional(),
+}).passthrough();
+
+const MoodleForumSchema = z.object({
+  id: z.number(),
+  course: z.number(),
+  type: z.string().optional(),
+  name: z.string(),
+  intro: z.string().optional(),
+  introformat: z.number().optional(),
+  introfiles: z.array(MoodleFileAttachmentSchema).optional(),
+  duedate: z.number().optional(),
+  cutoffdate: z.number().optional(),
+  timemodified: z.number().optional(),
+  cmid: z.number().optional(),
+  numdiscussions: z.number().optional(),
+  cancreatediscussions: z.boolean().optional(),
+}).passthrough();
+
+const MoodleForumDiscussionSchema = z.object({
+  id: z.number(),
+  name: z.string(),
+  groupid: z.number().optional(),
+  timemodified: z.number().optional(),
+  usermodified: z.number().optional(),
+  timestart: z.number().optional(),
+  timeend: z.number().optional(),
+  discussion: z.number(),
+  parent: z.number().optional(),
+  userid: z.number().optional(),
+  created: z.number().optional(),
+  modified: z.number().optional(),
+  subject: z.string().optional(),
+  message: z.string().optional(),
+  messageformat: z.number().optional(),
+  pinned: z.boolean().optional(),
+  locked: z.boolean().optional(),
+  starred: z.boolean().optional(),
+  canreply: z.boolean().optional(),
+  numreplies: z.number().optional(),
+  userfullname: z.string().optional(),
+  usermodifiedfullname: z.string().optional(),
+  attachments: z.array(MoodleFileAttachmentSchema).optional(),
+}).passthrough();
+
+const MoodleForumDiscussionsResponseSchema = z.object({
+  discussions: z.array(MoodleForumDiscussionSchema),
+  warnings: z.array(z.unknown()).optional(),
+}).passthrough();
+
+const MoodleForumPostAuthorSchema = z.object({
+  id: z.number().nullable().optional(),
+  fullname: z.string().nullable().optional(),
+  isdeleted: z.boolean().optional(),
+}).passthrough();
+
+const MoodleForumPostSchema = z.object({
+  id: z.number(),
+  subject: z.string().optional(),
+  replysubject: z.string().optional(),
+  message: z.string().optional(),
+  messageformat: z.number().optional(),
+  author: MoodleForumPostAuthorSchema.optional(),
+  discussionid: z.number().optional(),
+  hasparent: z.boolean().optional(),
+  parentid: z.number().nullable().optional(),
+  timecreated: z.number().optional(),
+  timemodified: z.number().optional(),
+  unread: z.boolean().nullable().optional(),
+  isdeleted: z.boolean().optional(),
+  isprivatereply: z.boolean().optional(),
+  attachments: z.array(MoodleFileAttachmentSchema).optional(),
+  urls: z.object({
+    view: z.string().nullable().optional(),
+    viewisolated: z.string().nullable().optional(),
+    viewparent: z.string().nullable().optional(),
+    discuss: z.string().nullable().optional(),
+  }).passthrough().optional(),
+}).passthrough();
+
+const MoodleDiscussionPostsResponseSchema = z.object({
+  posts: z.array(MoodleForumPostSchema),
+  forumid: z.number().optional(),
+  courseid: z.number().optional(),
+  ratinginfo: z.unknown().optional(),
+  warnings: z.array(z.unknown()).optional(),
+}).passthrough();
+
 // Export types
 export type MoodleSiteInfo = z.infer<typeof MoodleSiteInfoSchema>;
 export type MoodleCourse = z.infer<typeof MoodleCourseSchema>;
@@ -236,6 +473,22 @@ export type MoodleSection = z.infer<typeof MoodleSectionSchema>;
 export type MoodlePage = z.infer<typeof MoodlePageSchema>;
 export type MoodleResource = z.infer<typeof MoodleResourceSchema>;
 export type MoodleLabel = z.infer<typeof MoodleLabelSchema>;
+export type MoodleCourseModule = z.infer<typeof MoodleCourseModuleSchema>;
+export type MoodleCalendarEvent = z.infer<typeof MoodleCalendarEventSchema>;
+export interface MoodleCalendarEventsResult {
+  events: MoodleCalendarEvent[];
+  source: 'action_events_by_timesort' | 'calendar_upcoming_view';
+  firstid?: number;
+  lastid?: number;
+}
+export type MoodleAssignment = z.infer<typeof MoodleAssignmentSchema>;
+export type MoodleAssignmentCourse = z.infer<typeof MoodleAssignmentCourseSchema>;
+export type MoodleAssignmentsResponse = z.infer<typeof MoodleAssignmentsResponseSchema>;
+export type MoodleForum = z.infer<typeof MoodleForumSchema>;
+export type MoodleForumDiscussion = z.infer<typeof MoodleForumDiscussionSchema>;
+export type MoodleForumDiscussionsResponse = z.infer<typeof MoodleForumDiscussionsResponseSchema>;
+export type MoodleForumPost = z.infer<typeof MoodleForumPostSchema>;
+export type MoodleDiscussionPostsResponse = z.infer<typeof MoodleDiscussionPostsResponseSchema>;
 
 // Client configuration
 export interface MoodleClientConfig {
@@ -245,6 +498,7 @@ export interface MoodleClientConfig {
   maxRetries?: number;
   rateLimit?: number; // ms between requests
   maxFileDownloadBytes?: number;
+  allowedDownloadDir?: string;
 }
 
 // Custom error classes
@@ -312,6 +566,9 @@ async function fetchWithValidatedRedirects(
       return response;
     }
 
+    // Drain 3xx redirect body before following next hop or throwing
+    await response.body?.cancel?.().catch(() => {});
+
     if (redirectCount >= MAX_REDIRECTS) {
       throw new Error(`Too many redirects (limit: ${MAX_REDIRECTS})`);
     }
@@ -370,17 +627,62 @@ function normalizeBaseUrl(baseUrl: string): string {
   return baseUrl.replace(/\/+$/, '');
 }
 
+const TRANSIENT_NETWORK_CODES = new Set([
+  'ECONNREFUSED',
+  'ETIMEDOUT',
+  'ECONNRESET',
+  'EAI_AGAIN',
+  'ENOTFOUND',
+]);
+
+function isTransientNetworkOrTimeoutError(error: unknown): boolean {
+  if (error instanceof MoodleTimeoutError) {
+    return true;
+  }
+  if (!(error instanceof Error)) {
+    return false;
+  }
+  if (error.name === 'AbortError') {
+    return true;
+  }
+  const errWithCode = error as Error & { code?: unknown; cause?: unknown };
+  if (typeof errWithCode.code === 'string' && TRANSIENT_NETWORK_CODES.has(errWithCode.code)) {
+    return true;
+  }
+  if (errWithCode.cause && typeof errWithCode.cause === 'object') {
+    const causeCode = (errWithCode.cause as { code?: unknown }).code;
+    if (typeof causeCode === 'string' && TRANSIENT_NETWORK_CODES.has(causeCode)) {
+      return true;
+    }
+  }
+  for (const code of TRANSIENT_NETWORK_CODES) {
+    if (error.message.includes(code)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Derive safe filename from URL or content-disposition
  */
 function deriveSafeFilename(url: string, contentDisposition?: string | null, override?: string): string {
   let name = override || '';
 
-  // Try content-disposition first
+  // Try content-disposition first (prefer RFC 5987 filename*= over filename=)
   if (!name && contentDisposition) {
-    const match = contentDisposition.match(/filename\*?=(?:UTF-8''|")?([^";]+)/i);
-    if (match) {
-      name = decodeURIComponent(match[1].trim());
+    const extMatch = contentDisposition.match(/filename\*\s*=\s*(?:[^']*''|"?)([^";\r\n]+)/i);
+    const basicMatch = !extMatch
+      ? contentDisposition.match(/filename\s*=\s*"?([^";\r\n]+)"?/i)
+      : null;
+    const rawName = (extMatch?.[1] ?? basicMatch?.[1])?.trim().replace(/^"|"$/g, '');
+    if (rawName) {
+      try {
+        name = decodeURIComponent(rawName);
+      } catch {
+        // Malformed percent-encoding (e.g., literal '%' in "Nota_100%.pdf")
+        name = rawName;
+      }
     }
   }
 
@@ -389,7 +691,12 @@ function deriveSafeFilename(url: string, contentDisposition?: string | null, ove
     try {
       const urlPath = new URL(url).pathname;
       const segments = urlPath.split('/').filter(Boolean);
-      name = segments[segments.length - 1] || 'download';
+      const rawSegment = segments[segments.length - 1] || 'download';
+      try {
+        name = decodeURIComponent(rawSegment);
+      } catch {
+        name = rawSegment;
+      }
     } catch {
       name = 'download';
     }
@@ -410,23 +717,41 @@ function deriveSafeFilename(url: string, contentDisposition?: string | null, ove
   if (/^(?:CON|PRN|AUX|NUL|CLOCK\$|COM[1-9]|LPT[1-9])$/i.test(baseName)) {
     name = `_${name}`;
   }
-  // Cap length
+  // Cap length (guard against ext.length >= 200 causing negative slice)
   if (name.length > 200) {
-    const ext = name.lastIndexOf('.') > 0 ? name.slice(name.lastIndexOf('.')) : '';
-    name = name.slice(0, 200 - ext.length) + ext;
+    const lastDot = name.lastIndexOf('.');
+    const ext = lastDot > 0 ? name.slice(lastDot) : '';
+    if (ext.length > 0 && ext.length < 200) {
+      name = name.slice(0, 200 - ext.length) + ext;
+    } else {
+      name = name.slice(0, 200);
+    }
+    name = name.replace(/[ .]+$/g, '') || 'download';
   }
 
   return name;
 }
 
+const ALLOWED_FILE_PATH_PREFIXES = [
+  '/webservice/pluginfile.php/',
+  '/pluginfile.php/',
+  '/tokenpluginfile.php/',
+];
+
 /**
- * Check if a URL is within allowed Moodle origin and pluginfile path
+ * Check if a URL is within allowed Moodle origin and Moodle file endpoint path
  */
 function isAllowedFileUrl(url: string, allowedOrigin: string): boolean {
   try {
     const parsed = new URL(url);
     const origin = new URL(allowedOrigin);
-    return isAllowedOrigin(parsed, origin);
+    if (!isAllowedOrigin(parsed, origin)) {
+      return false;
+    }
+    const basePath = origin.pathname.replace(/\/+$/, '');
+    return ALLOWED_FILE_PATH_PREFIXES.some(prefix =>
+      parsed.pathname.startsWith(`${basePath}${prefix}`)
+    );
   } catch {
     return false;
   }
@@ -435,7 +760,7 @@ function isAllowedFileUrl(url: string, allowedOrigin: string): boolean {
 /**
  * Get default download/cache directory (platform-aware).
  */
-function getDefaultDownloadDir(): string {
+export function getDefaultDownloadDir(): string {
   const platform = process.platform;
   if (platform === 'win32') {
     const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
@@ -449,12 +774,104 @@ function getDefaultDownloadDir(): string {
   return path.join(xdgCache, 'edisciplinas-mcp', 'downloads');
 }
 
+function isPathInside(child: string, parent: string): boolean {
+  const normChild = process.platform === 'win32' ? child.toLowerCase() : child;
+  const normParent = process.platform === 'win32' ? parent.toLowerCase() : parent;
+  if (normChild === normParent) {
+    return true;
+  }
+  const parentWithSep = normParent.endsWith(path.sep) ? normParent : normParent + path.sep;
+  return normChild.startsWith(parentWithSep);
+}
+
+/**
+ * Resolve and validate output directory strictly inside allowedRoot without following symlinks.
+ */
+function resolveSafeDownloadDir(destDir: string | undefined, allowedRoot: string): string {
+  fs.mkdirSync(allowedRoot, { recursive: true, mode: 0o700 });
+  const realAllowedRoot = fs.realpathSync(allowedRoot);
+
+  if (!destDir) {
+    return realAllowedRoot;
+  }
+
+  const candidate = path.resolve(realAllowedRoot, destDir);
+
+  // Walk up from candidate to deepest existing ancestor to validate before creating directories
+  let existingAncestor = candidate;
+  const missingSegments: string[] = [];
+  while (!fs.existsSync(existingAncestor)) {
+    const parent = path.dirname(existingAncestor);
+    if (parent === existingAncestor) {
+      break;
+    }
+    missingSegments.unshift(path.basename(existingAncestor));
+    existingAncestor = parent;
+  }
+
+  if (!fs.existsSync(existingAncestor)) {
+    throw new MoodleDownloadError('Destination directory must be inside the allowed download directory');
+  }
+
+  const realAncestor = fs.realpathSync(existingAncestor);
+  const effectiveTarget = missingSegments.length > 0
+    ? path.resolve(realAncestor, ...missingSegments)
+    : realAncestor;
+
+  if (!isPathInside(effectiveTarget, realAllowedRoot)) {
+    throw new MoodleDownloadError('Destination directory must be inside the allowed download directory');
+  }
+
+  // Reject any symlink segment inside realAllowedRoot along the existing portion
+  const relExisting = path.relative(realAllowedRoot, existingAncestor);
+  if (relExisting && !relExisting.startsWith('..') && !path.isAbsolute(relExisting)) {
+    let cursor = realAllowedRoot;
+    for (const seg of relExisting.split(path.sep).filter(Boolean)) {
+      cursor = path.join(cursor, seg);
+      const st = fs.lstatSync(cursor);
+      if (st.isSymbolicLink() || !st.isDirectory()) {
+        throw new MoodleDownloadError('Destination directory must not traverse symlinks or non-directories');
+      }
+    }
+  } else if (existingAncestor !== realAllowedRoot) {
+    // existingAncestor might be a symlink pointing inside realAllowedRoot (e.g. via external alias)
+    const st = fs.lstatSync(existingAncestor);
+    if (st.isSymbolicLink()) {
+      throw new MoodleDownloadError('Destination directory must not be a symlink');
+    }
+  }
+
+  fs.mkdirSync(effectiveTarget, { recursive: true, mode: 0o700 });
+
+  const realOutDir = fs.realpathSync(effectiveTarget);
+  if (!isPathInside(realOutDir, realAllowedRoot)) {
+    throw new MoodleDownloadError('Destination directory must be inside the allowed download directory');
+  }
+  const finalStat = fs.lstatSync(realOutDir);
+  if (finalStat.isSymbolicLink() || !finalStat.isDirectory()) {
+    throw new MoodleDownloadError('Destination directory must be a regular directory');
+  }
+
+  return realOutDir;
+}
+
+function writeAllSync(fd: number, chunk: Uint8Array): void {
+  let offset = 0;
+  while (offset < chunk.byteLength) {
+    const written = fs.writeSync(fd, chunk, offset, chunk.byteLength - offset);
+    if (written <= 0) {
+      throw new MoodleDownloadError('Failed to write downloaded data to disk');
+    }
+    offset += written;
+  }
+}
+
 /**
  * Moodle Web Services client
  */
 export class MoodleClient {
   private config: Required<MoodleClientConfig>;
-  private lastRequestTime = 0;
+  private nextRequestTime = 0;
 
   constructor(config: MoodleClientConfig) {
     this.config = {
@@ -464,7 +881,35 @@ export class MoodleClient {
       maxRetries: config.maxRetries ?? 2,
       rateLimit: config.rateLimit ?? 1000,
       maxFileDownloadBytes: config.maxFileDownloadBytes ?? 50 * 1024 * 1024,
+      allowedDownloadDir: config.allowedDownloadDir ?? getDefaultDownloadDir(),
     };
+  }
+
+  /**
+   * Atomically reserve the next rate-limit slot so concurrent calls serialize properly.
+   */
+  private async waitForRateLimitSlot(): Promise<void> {
+    if (this.config.rateLimit <= 0) {
+      return;
+    }
+    const now = Date.now();
+    const waitMs = Math.max(0, this.nextRequestTime - now);
+    this.nextRequestTime = Math.max(now, this.nextRequestTime) + this.config.rateLimit;
+    if (waitMs > 0) {
+      await new Promise(resolve => setTimeout(resolve, waitMs));
+    }
+  }
+
+  /**
+   * Redact the configured token (exact match) as well as generic token patterns from text.
+   */
+  redactToken(text: string): string {
+    let result = this.config.token
+      ? text.split(this.config.token).join('[REDACTED]')
+      : text;
+    result = result.replace(/((?:ws)?token=)[^&\s"']+/gi, '$1[REDACTED]');
+    result = result.replace(/(?<![A-Za-z0-9])[A-Za-z0-9]{32}(?![A-Za-z0-9])/g, '[REDACTED]');
+    return result;
   }
 
   /**
@@ -475,15 +920,8 @@ export class MoodleClient {
     params: Record<string, unknown> = {},
     schema: z.ZodType<T>
   ): Promise<T> {
-    // Rate limiting
-    const now = Date.now();
-    const timeSinceLastRequest = now - this.lastRequestTime;
-    if (timeSinceLastRequest < this.config.rateLimit) {
-      await new Promise(resolve =>
-        setTimeout(resolve, this.config.rateLimit - timeSinceLastRequest)
-      );
-    }
-    this.lastRequestTime = Date.now();
+    // Atomic rate-limit slot reservation
+    await this.waitForRateLimitSlot();
 
     const url = `${this.config.baseUrl}/webservice/rest/server.php`;
     const body = new URLSearchParams({
@@ -502,9 +940,9 @@ export class MoodleClient {
         const controller = new AbortController();
         const timeoutId = setTimeout(() => controller.abort(), this.config.timeout);
 
-        let response: Response;
+        let data: unknown;
         try {
-          response = await fetchWithValidatedRedirects(url, {
+          const response = await fetchWithValidatedRedirects(url, {
             method: 'POST',
             headers: {
               'Content-Type': 'application/x-www-form-urlencoded',
@@ -512,23 +950,26 @@ export class MoodleClient {
             body: body.toString(),
             signal: controller.signal,
           }, this.config.baseUrl);
+
+          if (!response.ok) {
+            await response.body?.cancel?.().catch(() => {});
+            throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+          }
+
+          data = await response.json();
         } catch (fetchError) {
-          clearTimeout(timeoutId);
-          if (fetchError instanceof Error && fetchError.name === 'AbortError') {
+          if (
+            (fetchError instanceof Error && fetchError.name === 'AbortError') ||
+            controller.signal.aborted
+          ) {
             throw new MoodleTimeoutError(
               `Request timed out after ${this.config.timeout}ms`
             );
           }
           throw fetchError;
+        } finally {
+          clearTimeout(timeoutId);
         }
-
-        clearTimeout(timeoutId);
-
-        if (!response.ok) {
-          throw new Error(`HTTP ${response.status}: ${response.statusText}`);
-        }
-
-        const data = await response.json();
 
         // Check for Moodle error
         const errorResult = MoodleErrorSchema.safeParse(data);
@@ -565,11 +1006,8 @@ export class MoodleClient {
           break;
         }
 
-        // Only retry on timeout/network errors
-        if (error instanceof Error &&
-            (error.name === 'AbortError' ||
-             error.message.includes('ECONNREFUSED') ||
-             error.message.includes('ETIMEDOUT'))) {
+        // Only retry on timeout or transient network errors
+        if (isTransientNetworkOrTimeoutError(error)) {
           // Exponential backoff
           await new Promise(resolve =>
             setTimeout(resolve, Math.pow(2, attempt) * 1000)
@@ -596,19 +1034,25 @@ export class MoodleClient {
 
   /**
    * Download a file from Moodle with streaming cap, origin enforcement,
-   * and safe filename derivation. Returns download metadata.
+   * symlink-safe directory containment, atomic file creation, and safe filename derivation.
    */
   async downloadFile(
     fileUrl: string,
     destDir?: string,
     overrideFilename?: string
   ): Promise<{ filename: string; filepath: string; size: number; mimetype: string | null }> {
-    // Validate URL is from allowed origin
+    // Validate URL is from allowed origin and Moodle file endpoint
     if (!isAllowedFileUrl(fileUrl, this.config.baseUrl)) {
       throw new MoodleDownloadError(
-        'File URL must be from configured Moodle HTTPS origin and must not contain credentials'
+        'File URL must be a Moodle pluginfile URL on the configured HTTPS origin without credentials'
       );
     }
+
+    // Validate and resolve destination directory strictly inside allowedDownloadDir before network I/O
+    const outDir = resolveSafeDownloadDir(destDir, this.config.allowedDownloadDir);
+
+    // Rate-limit downloads alongside WS calls
+    await this.waitForRateLimitSlot();
 
     // Build authenticated URL with token in query param
     const authUrl = new URL(fileUrl);
@@ -617,122 +1061,176 @@ export class MoodleClient {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), this.config.timeout);
 
-    let response: Response;
+    let onAbort: (() => void) | null = null;
     try {
-      response = await fetchWithValidatedRedirects(authUrl.toString(), {
-        method: 'GET',
-        signal: controller.signal,
-      }, this.config.baseUrl);
-    } catch (err) {
-      clearTimeout(timeoutId);
-      if (err instanceof Error && err.name === 'AbortError') {
-        throw new MoodleTimeoutError(`File download timed out after ${this.config.timeout}ms`);
-      }
-      throw new MoodleDownloadError(redactToken(`Network error during download: ${err}`, this.config.token));
-    } finally {
-      clearTimeout(timeoutId);
-    }
-
-    // Verify final redirect URL is still on allowed origin
-    if (response.url) {
+      let response: Response;
       try {
-        const finalUrl = new URL(response.url);
-        if (!isAllowedOrigin(finalUrl, new URL(this.config.baseUrl))) {
-          throw new MoodleDownloadError(
-            `Redirect to disallowed host or origin: ${finalUrl.origin}`
-          );
-        }
+        response = await fetchWithValidatedRedirects(authUrl.toString(), {
+          method: 'GET',
+          signal: controller.signal,
+        }, this.config.baseUrl);
       } catch (err) {
-        if (err instanceof MoodleDownloadError) throw err;
-        // URL parse failed on response.url - not critical, proceed
+        if ((err instanceof Error && err.name === 'AbortError') || controller.signal.aborted) {
+          throw new MoodleTimeoutError(`File download timed out after ${this.config.timeout}ms`);
+        }
+        throw new MoodleDownloadError(redactToken(`Network error during download: ${err}`, this.config.token));
       }
-    }
 
-    if (!response.ok) {
-      throw new MoodleDownloadError(`HTTP ${response.status}: ${response.statusText}`);
-    }
-
-    // Check content-length against cap
-    const contentLength = response.headers.get('content-length');
-    if (contentLength) {
-      const size = parseInt(contentLength, 10);
-      if (size > this.config.maxFileDownloadBytes) {
-        throw new MoodleDownloadError(
-          `File too large: ${size} bytes exceeds limit of ${this.config.maxFileDownloadBytes} bytes`
-        );
-      }
-    }
-
-    const mimetype = response.headers.get('content-type');
-    const contentDisposition = response.headers.get('content-disposition');
-    const filename = deriveSafeFilename(fileUrl, contentDisposition, overrideFilename);
-
-    // Determine output directory
-    const outDir = destDir || getDefaultDownloadDir();
-
-    // Ensure output directory exists
-    fs.mkdirSync(outDir, { recursive: true, mode: 0o700 });
-
-    const filepath = path.join(outDir, filename);
-
-    // Prevent traversal: resolved path must be inside outDir
-    const resolved = path.resolve(filepath);
-    if (!resolved.startsWith(path.resolve(outDir) + path.sep) && resolved !== path.resolve(outDir)) {
-      throw new MoodleDownloadError('Path traversal detected in filename');
-    }
-
-    // Prevent overwrite of existing files by appending suffix
-    let finalPath = filepath;
-    if (fs.existsSync(finalPath)) {
-      const ext = path.extname(filename);
-      const base = path.basename(filename, ext);
-      let counter = 1;
-      while (fs.existsSync(finalPath) && counter < 1000) {
-        finalPath = path.join(outDir, `${base}_${counter}${ext}`);
-        counter++;
-      }
-    }
-
-    // Stream with byte cap
-    const body = response.body;
-    if (!body) {
-      throw new MoodleDownloadError('Response body is null');
-    }
-
-    const reader = body.getReader();
-    const chunks: Uint8Array[] = [];
-    let totalBytes = 0;
-
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (value) {
-          totalBytes += value.length;
-          if (totalBytes > this.config.maxFileDownloadBytes) {
-            reader.cancel();
+      // Verify final redirect URL is still on allowed origin
+      if (response.url) {
+        try {
+          const finalUrl = new URL(response.url);
+          if (!isAllowedOrigin(finalUrl, new URL(this.config.baseUrl))) {
+            await response.body?.cancel?.().catch(() => {});
             throw new MoodleDownloadError(
-              `Download exceeded size limit of ${this.config.maxFileDownloadBytes} bytes`
+              `Redirect to disallowed host or origin: ${finalUrl.origin}`
             );
           }
-          chunks.push(value);
+        } catch (err) {
+          if (err instanceof MoodleDownloadError) throw err;
+          // URL parse failed on response.url - not critical, proceed
         }
       }
-    } catch (err) {
-      reader.cancel();
-      throw err;
+
+      if (!response.ok) {
+        await response.body?.cancel?.().catch(() => {});
+        throw new MoodleDownloadError(`HTTP ${response.status}: ${response.statusText}`);
+      }
+
+      // Check content-length against cap
+      const contentLength = response.headers.get('content-length');
+      if (contentLength) {
+        const size = parseInt(contentLength, 10);
+        if (size > this.config.maxFileDownloadBytes) {
+          await response.body?.cancel?.().catch(() => {});
+          throw new MoodleDownloadError(
+            `File too large: ${size} bytes exceeds limit of ${this.config.maxFileDownloadBytes} bytes`
+          );
+        }
+      }
+
+      const mimetype = response.headers.get('content-type');
+      const contentDisposition = response.headers.get('content-disposition');
+      const filename = deriveSafeFilename(fileUrl, contentDisposition, overrideFilename);
+
+      const initialPath = path.join(outDir, filename);
+
+      // Prevent traversal: resolved path must be strictly inside outDir
+      const resolved = path.resolve(initialPath);
+      if (!isPathInside(resolved, outDir) || resolved === outDir) {
+        await response.body?.cancel?.().catch(() => {});
+        throw new MoodleDownloadError('Path traversal detected in filename');
+      }
+
+      // Ensure response body exists before creating file on disk
+      const body = response.body;
+      if (!body) {
+        throw new MoodleDownloadError('Response body is null');
+      }
+
+      // Atomically open destination file with O_WRONLY | O_CREAT | O_EXCL (+ O_NOFOLLOW where supported)
+      const noFollowFlag = fs.constants.O_NOFOLLOW ?? 0;
+      const openFlags = fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | noFollowFlag;
+      const ext = path.extname(filename);
+      const base = path.basename(filename, ext);
+
+      let fd: number | null = null;
+      let finalPath = initialPath;
+
+      for (let counter = 0; counter < 1000; counter++) {
+        const candidatePath = counter === 0
+          ? initialPath
+          : path.join(outDir, `${base}_${counter}${ext}`);
+        try {
+          fd = fs.openSync(candidatePath, openFlags, 0o600);
+          finalPath = candidatePath;
+          break;
+        } catch (openErr) {
+          const code = (openErr as NodeJS.ErrnoException)?.code;
+          if (code === 'EEXIST') {
+            continue;
+          }
+          await body.cancel?.().catch(() => {});
+          throw new MoodleDownloadError(
+            redactToken(`Failed to create destination file: ${openErr}`, this.config.token)
+          );
+        }
+      }
+
+      if (fd === null) {
+        await body.cancel?.().catch(() => {});
+        throw new MoodleDownloadError('Too many filename collisions (limit: 1000)');
+      }
+
+      // Stream chunks directly to fd with byte cap and active timeout
+      const reader = body.getReader();
+      let totalBytes = 0;
+      let succeeded = false;
+
+      const abortPromise = new Promise<never>((_, reject) => {
+        const handleAbort = () => {
+          const abortErr = new Error('The operation was aborted');
+          abortErr.name = 'AbortError';
+          reject(abortErr);
+        };
+        if (controller.signal.aborted) {
+          handleAbort();
+          return;
+        }
+        onAbort = handleAbort;
+        controller.signal.addEventListener('abort', handleAbort, { once: true });
+      });
+      // Prevent unhandled rejection if abort fires right as stream finishes
+      abortPromise.catch(() => {});
+
+      try {
+        while (true) {
+          const { done, value } = await Promise.race([reader.read(), abortPromise]);
+          if (done) break;
+          if (value) {
+            totalBytes += value.length;
+            if (totalBytes > this.config.maxFileDownloadBytes) {
+              throw new MoodleDownloadError(
+                `Download exceeded size limit of ${this.config.maxFileDownloadBytes} bytes`
+              );
+            }
+            writeAllSync(fd, value);
+          }
+        }
+        succeeded = true;
+      } catch (err) {
+        await reader.cancel().catch(() => {});
+        if ((err instanceof Error && err.name === 'AbortError') || controller.signal.aborted) {
+          throw new MoodleTimeoutError(`File download timed out after ${this.config.timeout}ms`);
+        }
+        throw err;
+      } finally {
+        try {
+          fs.closeSync(fd);
+        } catch {
+          // ignore close errors
+        }
+        if (!succeeded) {
+          try {
+            fs.unlinkSync(finalPath);
+          } catch {
+            // ignore cleanup errors
+          }
+        }
+      }
+
+      return {
+        filename: path.basename(finalPath),
+        filepath: finalPath,
+        size: totalBytes,
+        mimetype: mimetype,
+      };
+    } finally {
+      if (onAbort) {
+        controller.signal.removeEventListener('abort', onAbort);
+      }
+      clearTimeout(timeoutId);
     }
-
-    // Write to file
-    const buffer = Buffer.concat(chunks.map(c => Buffer.from(c)));
-    fs.writeFileSync(finalPath, buffer, { mode: 0o600 });
-
-    return {
-      filename: path.basename(finalPath),
-      filepath: finalPath,
-      size: totalBytes,
-      mimetype: mimetype,
-    };
   }
 
   /**
@@ -841,74 +1339,162 @@ export class MoodleClient {
   /**
    * Get course module info
    */
-  async getCourseModule(cmId: number): Promise<unknown> {
-    const schema = z.object({
-      cm: z.object({
-        id: z.number(),
-        course: z.number(),
-        module: z.number(),
-        instance: z.number(),
-        section: z.number(),
-        idnumber: z.string().optional(),
-        added: z.number().optional(),
-        score: z.number().optional(),
-        indent: z.number().optional(),
-        visible: booleanishToInt,
-        visibleoncoursepage: booleanishToInt,
-        visibleold: z.number().optional(),
-        groupmode: z.number().optional(),
-        groupingid: z.number().optional(),
-        completion: z.number().optional(),
-        completiongradeitemnumber: z.unknown().optional(),
-        completionview: z.number().optional(),
-        completionexpected: z.number().optional(),
-        showdescription: z.number().optional(),
-        availability: z.string().optional(),
-        deletioninprogress: z.number().optional(),
-        downloadcontent: z.number().optional(),
-        noviewlink: z.boolean().optional(),
-        uservisible: z.boolean().optional(),
-        modname: z.string(),
-        name: z.string(),
-        url: z.string().optional(),
-        icon: z.string().optional(),
-        iconcomponent: z.string().optional(),
-        onclick: z.string().optional(),
-        afterlink: z.string().nullable().optional(),
-        customdata: z.string().optional(),
-        contents: z.array(z.object({
-          type: z.string(),
-          filename: z.string().optional(),
-          filepath: z.string().nullable().optional(),
-          filesize: z.number().optional(),
-          content: z.string().optional(),
-          timecreated: z.number().nullable().optional(),
-          timemodified: z.number().optional(),
-          sortorder: z.number().nullable().optional(),
-          mimetype: z.string().optional(),
-          isexternalfile: z.boolean().optional(),
-          userid: z.number().nullable().optional(),
-          author: z.string().nullable().optional(),
-          license: z.string().nullable().optional(),
-          tags: z.array(z.unknown()).optional(),
-          id: z.number().optional(),
-          html: z.string().optional(),
-        })).optional(),
-        contentsinfo: z.object({
-          filescount: z.number(),
-          filessize: z.number(),
-          lastmodified: z.number().optional(),
-          mimetypes: z.array(z.string()).optional(),
-          repositorytype: z.string().optional(),
-        }).optional(),
-      }),
-      warnings: z.array(z.unknown()).optional(),
-    });
-
+  async getCourseModule(cmId: number): Promise<MoodleCourseModule> {
     return this.request(
       'core_course_get_course_module',
       { cmid: cmId },
-      schema
+      MoodleCourseModuleSchema
+    );
+  }
+
+  /**
+   * Get upcoming deadlines / calendar action events.
+   * Primary: core_calendar_get_action_events_by_timesort
+   * Fallback: core_calendar_get_calendar_upcoming_view (on invalidfunctionname/accessexception/invalidparameter)
+   */
+  async getUpcomingDeadlines(options?: {
+    courseId?: number;
+    daysAhead?: number;
+    limit?: number;
+    includeOverdue?: boolean;
+  }): Promise<MoodleCalendarEventsResult> {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const daysAhead = options?.daysAhead ?? 30;
+    const limit = Math.max(1, Math.min(options?.limit ?? 20, 50));
+    const includeOverdue = options?.includeOverdue ?? false;
+    const timesortFrom = includeOverdue ? 0 : nowSec;
+    const timesortTo = nowSec + Math.round(daysAhead * 86400);
+
+    const filterEvents = (events: MoodleCalendarEvent[]): MoodleCalendarEvent[] => {
+      return events
+        .filter(event => {
+          if (options?.courseId !== undefined) {
+            const eventCourseId = event.course?.id ?? event.courseid;
+            if (eventCourseId !== options.courseId) {
+              return false;
+            }
+          }
+          const ts = event.timesort ?? event.timestart;
+          if (!includeOverdue && ts < nowSec) {
+            return false;
+          }
+          if (ts > timesortTo) {
+            return false;
+          }
+          return true;
+        })
+        .slice(0, limit);
+    };
+
+    const primaryParams: Record<string, unknown> = {
+      timesortfrom: timesortFrom,
+      timesortto: timesortTo,
+      // Fetch extra when filtering client-side by courseId so we still fill up to `limit`
+      limitnum: options?.courseId !== undefined ? 50 : limit,
+    };
+
+    try {
+      const result = await this.request(
+        'core_calendar_get_action_events_by_timesort',
+        primaryParams,
+        MoodleActionEventsByTimesortSchema
+      );
+      const events = options?.courseId !== undefined
+        ? filterEvents(result.events)
+        : result.events.slice(0, limit);
+      return {
+        events,
+        source: 'action_events_by_timesort',
+        firstid: result.firstid,
+        lastid: result.lastid,
+      };
+    } catch (err) {
+      const isFallbackError =
+        err instanceof MoodleError &&
+        ['invalidfunctionname', 'accessexception', 'invalidparameter'].includes(err.code);
+      if (!isFallbackError) {
+        throw err;
+      }
+
+      const fallbackParams: Record<string, unknown> = {};
+      if (options?.courseId !== undefined) {
+        fallbackParams.courseid = options.courseId;
+      }
+      const fallback = await this.request(
+        'core_calendar_get_calendar_upcoming_view',
+        fallbackParams,
+        MoodleCalendarUpcomingViewSchema
+      );
+      return {
+        events: filterEvents(fallback.events),
+        source: 'calendar_upcoming_view',
+      };
+    }
+  }
+
+  /**
+   * Get assignments for the given course IDs (or all enrolled courses when omitted).
+   */
+  async getAssignments(courseIds?: number[]): Promise<MoodleAssignmentsResponse> {
+    const params: Record<string, unknown> = {};
+    if (courseIds && courseIds.length > 0) {
+      courseIds.forEach((id, i) => {
+        params[`courseids[${i}]`] = id;
+      });
+    }
+    return this.request(
+      'mod_assign_get_assignments',
+      params,
+      MoodleAssignmentsResponseSchema
+    );
+  }
+
+  /**
+   * Get forums for the given course IDs (or all enrolled courses when omitted).
+   */
+  async getForumsByCourses(courseIds?: number[]): Promise<MoodleForum[]> {
+    const params: Record<string, unknown> = {};
+    if (courseIds && courseIds.length > 0) {
+      courseIds.forEach((id, i) => {
+        params[`courseids[${i}]`] = id;
+      });
+    }
+    return this.request(
+      'mod_forum_get_forums_by_courses',
+      params,
+      z.array(MoodleForumSchema)
+    );
+  }
+
+  /**
+   * Get discussions in a forum with optional pagination.
+   */
+  async getForumDiscussions(
+    forumId: number,
+    options?: { page?: number; perPage?: number }
+  ): Promise<MoodleForumDiscussionsResponse> {
+    const params: Record<string, unknown> = { forumid: forumId };
+    if (options?.page !== undefined) {
+      params.page = options.page;
+    }
+    if (options?.perPage !== undefined) {
+      params.perpage = options.perPage;
+    }
+    return this.request(
+      'mod_forum_get_forum_discussions',
+      params,
+      MoodleForumDiscussionsResponseSchema
+    );
+  }
+
+  /**
+   * Get posts in a forum discussion.
+   */
+  async getDiscussionPosts(discussionId: number): Promise<MoodleDiscussionPostsResponse> {
+    return this.request(
+      'mod_forum_get_discussion_posts',
+      { discussionid: discussionId },
+      MoodleDiscussionPostsResponseSchema
     );
   }
 
