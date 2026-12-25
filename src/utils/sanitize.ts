@@ -15,31 +15,77 @@ const REMOVE_ELEMENTS = new Set([
   'script', 'style', 'iframe', 'object', 'embed', 'applet',
   'form', 'input', 'textarea', 'select', 'button',
   'noscript', 'noembed', 'noframes',
-  'svg', 'math', 'canvas', 'base',
+  'svg', 'math', 'canvas', 'base', 'template',
 ]);
 
-// Elements that should have their content preserved
-const PRESERVE_CONTENT_ELEMENTS = new Set([
-  'div', 'span', 'p', 'section', 'article', 'main', 'aside',
-  'header', 'footer', 'nav', 'figure', 'figcaption',
-  'blockquote', 'pre', 'code',
+// Named entities common in Portuguese course content. Case-sensitive: &Aacute; is not &aacute;
+const LATIN1_ENTITY_NAMES = (
+  'nbsp iexcl cent pound curren yen brvbar sect uml copy ordf laquo not shy reg macr ' +
+  'deg plusmn sup2 sup3 acute micro para middot cedil sup1 ordm raquo frac14 frac12 frac34 iquest ' +
+  'Agrave Aacute Acirc Atilde Auml Aring AElig Ccedil Egrave Eacute Ecirc Euml Igrave Iacute Icirc Iuml ' +
+  'ETH Ntilde Ograve Oacute Ocirc Otilde Ouml times Oslash Ugrave Uacute Ucirc Uuml Yacute THORN szlig ' +
+  'agrave aacute acirc atilde auml aring aelig ccedil egrave eacute ecirc euml igrave iacute icirc iuml ' +
+  'eth ntilde ograve oacute ocirc otilde ouml divide oslash ugrave uacute ucirc uuml yacute thorn yuml'
+).split(' ');
+const NAMED_ENTITIES = new Map<string, string>([
+  ...LATIN1_ENTITY_NAMES.map((name, i): [string, string] => [name, String.fromCharCode(160 + i)]),
+  ['nbsp', ' '], ['shy', ''],
+  ['amp', '&'], ['lt', '<'], ['gt', '>'], ['quot', '"'], ['apos', "'"],
+  ['ndash', '–'], ['mdash', '—'], ['lsquo', '‘'], ['rsquo', '’'], ['ldquo', '“'], ['rdquo', '”'],
+  ['bull', '•'], ['hellip', '…'], ['euro', '€'], ['rarr', '→'], ['larr', '←'],
+  ['le', '≤'], ['ge', '≥'], ['ne', '≠'],
 ]);
 
-// URL allowlist for links and images
-const ALLOWED_URL_PATTERNS = [
-  /^https?:\/\/edisciplinas\.usp\.br/i,
-  /^https?:\/\/www\.usp\.br/i,
-  /^https?:\/\/[\w-]+\.usp\.br/i,
-  /^mailto:/i,
-  /^#/i, // relative anchors
-];
+function decodeEntities(text: string): string {
+  return text.replace(/&(#\d+|#x[\da-f]+|[a-z][a-z\d]*);/gi, (match, entity: string) => {
+    if (!entity.startsWith('#')) {
+      return NAMED_ENTITIES.get(entity) ?? NAMED_ENTITIES.get(entity.toLowerCase()) ?? match;
+    }
+    const isHex = entity[1].toLowerCase() === 'x';
+    const code = isHex ? parseInt(entity.slice(2), 16) : parseInt(entity.slice(1), 10);
+    return code <= 0x10FFFF ? String.fromCodePoint(code) : match;
+  });
+}
 
 /**
  * Check if a URL is allowed
  */
 export function isUrlAllowed(url: string): boolean {
   if (!url) return true;
-  return ALLOWED_URL_PATTERNS.some(pattern => pattern.test(url));
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith('#') || /^mailto:/i.test(trimmed)) {
+    return true;
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return false;
+  }
+
+  if (parsed.protocol !== 'https:') {
+    return false;
+  }
+
+  if (parsed.username || parsed.password) {
+    return false;
+  }
+
+  const hostname = parsed.hostname.toLowerCase();
+  return hostname === 'usp.br' || hostname.endsWith('.usp.br');
+}
+
+/**
+ * Sanitize a URL for safe inclusion in a Markdown link `[text](url)`
+ */
+function sanitizeMarkdownUrl(url: string): string {
+  return url
+    .trim()
+    .replace(/\(/g, '%28')
+    .replace(/\)/g, '%29')
+    .replace(/\s/g, ch => encodeURIComponent(ch));
 }
 
 /**
@@ -58,6 +104,9 @@ function getAttr(tag: string, name: string): string | null {
 export function sanitizeHtml(html: string): string {
   if (!html) return '';
 
+  // Strip HTML comments (including unclosed comments) before tokenizing
+  const cleanedHtml = html.replace(/<!--[\s\S]*?(?:-->|$)/g, '');
+
   const result: string[] = [];
   let currentLine = '';
   let inRemoveElement = false;
@@ -65,30 +114,26 @@ export function sanitizeHtml(html: string): string {
   let inPre = false;
 
   // Structural stack for proper nesting
-  const stack: Array<{ tag: string; href?: string }> = [];
+  type StackEntry =
+    | { tag: 'a'; href?: string }
+    | { tag: 'ul'; listIndex?: number }
+    | { tag: 'ol'; listIndex?: number };
+  const stack: StackEntry[] = [];
+
+  function popMatchingTag<T extends StackEntry['tag']>(
+    tag: T,
+  ): Extract<StackEntry, { tag: T }> | undefined {
+    for (let i = stack.length - 1; i >= 0; i--) {
+      if (stack[i].tag === tag) {
+        const [entry] = stack.splice(i, 1);
+        return entry as Extract<StackEntry, { tag: T }>;
+      }
+    }
+    return undefined;
+  }
 
   // Simple HTML tokenizer
   const tagPattern = /<\/?([a-zA-Z][a-zA-Z0-9]*)[^>]*\/?>/g;
-  const entityPattern = /&(amp|lt|gt|quot|apos|#\d+|#x[\da-f]+);/gi;
-
-  // Decode HTML entities
-  function decodeEntities(text: string): string {
-    return text.replace(entityPattern, (match, entity) => {
-      switch (entity) {
-        case 'amp': return '&';
-        case 'lt': return '<';
-        case 'gt': return '>';
-        case 'quot': return '"';
-        case 'apos': return "'";
-        default: {
-          const num = entity.startsWith('x')
-            ? parseInt(entity.slice(1), 16)
-            : parseInt(entity, 10);
-          return isNaN(num) ? match : String.fromCharCode(num);
-        }
-      }
-    });
-  }
 
   function flushLine() {
     if (currentLine.trim()) {
@@ -101,9 +146,9 @@ export function sanitizeHtml(html: string): string {
   let lastIndex = 0;
   let match: RegExpExecArray | null;
 
-  while ((match = tagPattern.exec(html)) !== null) {
+  while ((match = tagPattern.exec(cleanedHtml)) !== null) {
     // Add text before this tag
-    const textBefore = html.slice(lastIndex, match.index);
+    const textBefore = cleanedHtml.slice(lastIndex, match.index);
     if (textBefore && !inRemoveElement) {
       const decoded = decodeEntities(textBefore);
       if (inPre) {
@@ -162,23 +207,20 @@ export function sanitizeHtml(html: string): string {
 
       case 'a': {
         if (!isClosing) {
-          const href = getAttr(fullTag, 'href');
+          const href = decodeEntities(getAttr(fullTag, 'href') ?? '');
           // Push onto stack
           stack.push({ tag: 'a', href: href || undefined });
           if (href && isUrlAllowed(href)) {
             currentLine += '[';
           }
         } else {
-          // Pop from stack and close
-          const entry = stack.pop();
-          if (entry?.tag === 'a' && entry.href && isUrlAllowed(entry.href)) {
-            currentLine += `](${entry.href})`;
-          } else {
-            // If no valid href, just close the bracket or do nothing
-            if (currentLine.endsWith('[')) {
-              // Remove the opening bracket if no content
-              currentLine = currentLine.slice(0, -1);
-            }
+          // Pop matching anchor from stack and close
+          const entry = popMatchingTag('a');
+          if (entry?.href && isUrlAllowed(entry.href)) {
+            currentLine += `](${sanitizeMarkdownUrl(entry.href)})`;
+          } else if (entry && currentLine.endsWith('[')) {
+            // Remove the opening bracket if no content
+            currentLine = currentLine.slice(0, -1);
           }
         }
         break;
@@ -214,7 +256,7 @@ export function sanitizeHtml(html: string): string {
       case 'ul':
         if (isClosing) {
           flushLine();
-          stack.pop();
+          popMatchingTag('ul');
         } else {
           stack.push({ tag: 'ul' });
         }
@@ -223,7 +265,7 @@ export function sanitizeHtml(html: string): string {
       case 'ol':
         if (isClosing) {
           flushLine();
-          stack.pop();
+          popMatchingTag('ol');
         } else {
           stack.push({ tag: 'ol' });
         }
@@ -235,17 +277,17 @@ export function sanitizeHtml(html: string): string {
         } else {
           flushLine();
           // Find enclosing list type and track index
-          const enclosingList = [...stack].reverse().find(s => s.tag === 'ul' || s.tag === 'ol');
+          const enclosingList = [...stack].reverse().find(
+            (s): s is { tag: 'ul' | 'ol'; listIndex?: number } =>
+              s.tag === 'ul' || s.tag === 'ol',
+          );
           const listType = enclosingList?.tag || 'ul';
           if (listType === 'ol') {
             // Track ordered list index via stack entry
-            if (enclosingList && !('listIndex' in enclosingList)) {
-              (enclosingList as any).listIndex = 0;
-            }
             if (enclosingList) {
-              (enclosingList as any).listIndex = ((enclosingList as any).listIndex || 0) + 1;
+              enclosingList.listIndex = (enclosingList.listIndex || 0) + 1;
             }
-            const idx = (enclosingList as any)?.listIndex || 1;
+            const idx = enclosingList?.listIndex || 1;
             currentLine = `  ${idx}. `;
           } else {
             currentLine = '  - ';
@@ -331,7 +373,7 @@ export function sanitizeHtml(html: string): string {
   }
 
   // Add any remaining text
-  const remaining = html.slice(lastIndex);
+  const remaining = cleanedHtml.slice(lastIndex);
   if (remaining && !inRemoveElement) {
     const decoded = decodeEntities(remaining);
     const collapsed = decoded.replace(/\s+/g, ' ');
@@ -360,7 +402,12 @@ export function stripHtml(html: string): string {
   return sanitizeHtml(html)
     .replace(/\[Image[^\]]*\]/g, '')
     .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
-    .replace(/[#*`>|-]/g, '')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/^>\s+/gm, '')
+    .replace(/^---$/gm, '')
+    .replace(/^\s*-\s+/gm, '')
+    .replace(/^```$/gm, '')
+    .replace(/[*`|]/g, '')
     .replace(/\s+/g, ' ')
     .trim();
 }

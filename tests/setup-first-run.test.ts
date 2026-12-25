@@ -232,4 +232,54 @@ describe('First-run setup flow (absent config)', () => {
     expect(result.stdout).not.toContain(token);
     expect(result.stderr).not.toContain(token);
   });
+
+  it('setup prints platform-accurate storage permission notice', async () => {
+    const result = await runCli(['setup'], '\n');
+
+    if (process.platform === 'win32') {
+      expect(result.stderr).toContain('%APPDATA%');
+      expect(result.stderr).toContain('EDISCIPLINAS_CONFIG');
+      expect(result.stderr).not.toContain('600 permissions');
+    } else {
+      expect(result.stderr).toContain('600 permissions');
+    }
+  });
+
+  it('--help and -h print usage to stdout and exit 0', async () => {
+    for (const flag of ['--help', '-h']) {
+      const result = await runCli([flag]);
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout).toContain('Usage:');
+      expect(result.stdout).toContain('serve');
+      expect(result.stdout).toContain('setup');
+      expect(result.stderr).toBe('');
+    }
+  });
+
+  it('--version and -v print version to stdout and exit 0', async () => {
+    for (const flag of ['--version', '-v']) {
+      const result = await runCli([flag]);
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout.trim()).toMatch(/^\d+\.\d+\.\d+/);
+      expect(result.stderr).toBe('');
+    }
+  });
+
+  it('serve subcommand starts server and reports missing config cleanly', async () => {
+    const result = await runCli(['serve']);
+    expect(result.exitCode).toBe(1);
+    expect(result.stdout).toBe('');
+    expect(result.stderr).toContain('Configuration not found');
+    expect(result.stderr).toContain('Run setup first');
+  });
+
+  it('rejects unknown commands and flags with exit code 1 and stderr message', async () => {
+    for (const arg of ['nonexistent', '--unknown-flag']) {
+      const result = await runCli([arg]);
+      expect(result.exitCode).toBe(1);
+      expect(result.stdout).toBe('');
+      expect(result.stderr).toContain('Unknown command:');
+      expect(result.stderr).toContain('--help');
+    }
+  });
 });
