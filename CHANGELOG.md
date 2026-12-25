@@ -5,7 +5,7 @@ Todas as mudanças notáveis neste projeto serão documentadas neste arquivo.
 O formato é baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/),
 e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
-## [1.1.0] - Não lançado
+## [1.1.0] - 2026-12-25
 
 ### Adicionado
 - Ferramentas `get_upcoming_deadlines`, `list_assignments`, `list_forums`, `list_forum_discussions` e `get_forum_discussion` (por @NicolasRisso, #2)
