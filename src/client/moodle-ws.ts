@@ -85,7 +85,8 @@ const MoodleSectionSchema = z.object({
   summary: z.string().optional(),
   summaryformat: z.number().optional(),
   visible: booleanishToInt,
-  availability: z.string().optional(),
+  availability: z.string().nullable().optional(),
+  availabilityinfo: z.string().nullable().optional(),
   idnumber: z.string().optional(),
   sectionformatoptions: z.array(z.unknown()).optional(),
   modules: z.array(z.object({
@@ -101,7 +102,12 @@ const MoodleSectionSchema = z.object({
     modicon: z.string(),
     modname: z.string(),
     modplural: z.string(),
-    availability: z.string().optional(),
+    availability: z.string().nullable().optional(),
+    availabilityinfo: z.string().nullable().optional(),
+    dates: z.array(z.object({
+      label: z.string(),
+      timestamp: z.number(),
+    })).optional(),
     indent: z.number().optional(),
     onclick: z.string().optional(),
     afterlink: z.string().nullable().optional(),
@@ -337,8 +343,9 @@ const MoodleCalendarEventSchema = z.object({
 
 const MoodleActionEventsByTimesortSchema = z.object({
   events: z.array(MoodleCalendarEventSchema),
-  firstid: z.number().optional(),
-  lastid: z.number().optional(),
+  // Moodle sends null for both when there are no events in the window
+  firstid: z.number().nullable().optional(),
+  lastid: z.number().nullable().optional(),
 }).passthrough();
 
 const MoodleCalendarUpcomingViewSchema = z.object({
@@ -478,8 +485,8 @@ export type MoodleCalendarEvent = z.infer<typeof MoodleCalendarEventSchema>;
 export interface MoodleCalendarEventsResult {
   events: MoodleCalendarEvent[];
   source: 'action_events_by_timesort' | 'calendar_upcoming_view';
-  firstid?: number;
-  lastid?: number;
+  /** True when more events matched than were returned */
+  truncated: boolean;
 }
 export type MoodleAssignment = z.infer<typeof MoodleAssignmentSchema>;
 export type MoodleAssignmentCourse = z.infer<typeof MoodleAssignmentCourseSchema>;
@@ -533,6 +540,19 @@ export class MoodleDownloadError extends Error {
     this.name = 'MoodleDownloadError';
   }
 }
+
+/** pluginfile.php reports failures as HTTP 200 + JSON, in a different shape from the WS API */
+const MoodleFileErrorSchema = z.object({
+  error: z.string(),
+  errorcode: z.string(),
+});
+const MAX_FILE_ERROR_BYTES = 64 * 1024;
+
+const AUTH_ERROR_CODES = ['invalidtoken', 'accessexception', 'requireloginerror'];
+
+/** Same idea as Moodle's own timeline: older overdue items are noise from past semesters */
+export const OVERDUE_WINDOW_DAYS = 30;
+const MAX_ACTION_EVENTS = 50;
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const MAX_REDIRECTS = 5;
@@ -758,6 +778,21 @@ function isAllowedFileUrl(url: string, allowedOrigin: string): boolean {
 }
 
 /**
+ * Build the authenticated download URL. Plain /pluginfile.php/ only accepts browser
+ * sessions (it redirects tokens to an HTML page), so use its web service equivalent.
+ */
+function buildDownloadUrl(fileUrl: string, baseUrl: string, token: string): URL {
+  const url = new URL(fileUrl);
+  const basePath = new URL(baseUrl).pathname.replace(/\/+$/, '');
+  const sessionPrefix = `${basePath}/pluginfile.php/`;
+  if (url.pathname.startsWith(sessionPrefix)) {
+    url.pathname = `${basePath}/webservice/pluginfile.php/${url.pathname.slice(sessionPrefix.length)}`;
+  }
+  url.searchParams.set('token', token);
+  return url;
+}
+
+/**
  * Get default download/cache directory (platform-aware).
  */
 export function getDefaultDownloadDir(): string {
@@ -976,7 +1011,7 @@ export class MoodleClient {
         if (errorResult.success) {
           const err = errorResult.data;
           // Auth errors
-          if (['invalidtoken', 'accessexception', 'requireloginerror'].includes(err.errorcode)) {
+          if (AUTH_ERROR_CODES.includes(err.errorcode)) {
             throw new MoodleAuthError(
               redactToken(err.message, this.config.token),
               err.errorcode
@@ -1055,11 +1090,17 @@ export class MoodleClient {
     await this.waitForRateLimitSlot();
 
     // Build authenticated URL with token in query param
-    const authUrl = new URL(fileUrl);
-    authUrl.searchParams.set('token', this.config.token);
+    const authUrl = buildDownloadUrl(fileUrl, this.config.baseUrl, this.config.token);
 
+    // The timeout covers inactivity, not the whole transfer: it is re-armed on every
+    // chunk so large files on slow links are not aborted while still progressing.
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), this.config.timeout);
+    let timeoutId: NodeJS.Timeout | undefined;
+    const armTimeout = () => {
+      clearTimeout(timeoutId);
+      timeoutId = setTimeout(() => controller.abort(), this.config.timeout);
+    };
+    armTimeout();
 
     let onAbort: (() => void) | null = null;
     try {
@@ -1084,6 +1125,12 @@ export class MoodleClient {
             await response.body?.cancel?.().catch(() => {});
             throw new MoodleDownloadError(
               `Redirect to disallowed host or origin: ${finalUrl.origin}`
+            );
+          }
+          if (!isAllowedFileUrl(response.url, this.config.baseUrl)) {
+            await response.body?.cancel?.().catch(() => {});
+            throw new MoodleDownloadError(
+              'Moodle redirected to a page instead of the file. You may not have access to it.'
             );
           }
         } catch (err) {
@@ -1187,6 +1234,7 @@ export class MoodleClient {
         while (true) {
           const { done, value } = await Promise.race([reader.read(), abortPromise]);
           if (done) break;
+          armTimeout();
           if (value) {
             totalBytes += value.length;
             if (totalBytes > this.config.maxFileDownloadBytes) {
@@ -1196,6 +1244,9 @@ export class MoodleClient {
             }
             writeAllSync(fd, value);
           }
+        }
+        if (mimetype?.startsWith('application/json') && totalBytes <= MAX_FILE_ERROR_BYTES) {
+          this.assertNotMoodleFileError(fs.readFileSync(finalPath, 'utf-8'));
         }
         succeeded = true;
       } catch (err) {
@@ -1234,6 +1285,26 @@ export class MoodleClient {
   }
 
   /**
+   * Throw if a downloaded JSON body is a Moodle error rather than an actual .json file
+   */
+  private assertNotMoodleFileError(body: string): void {
+    let data: unknown;
+    try {
+      data = JSON.parse(body);
+    } catch {
+      return;
+    }
+    const parsed = MoodleFileErrorSchema.safeParse(data);
+    if (!parsed.success) return;
+    const { error, errorcode } = parsed.data;
+    const message = redactToken(error, this.config.token);
+    if (AUTH_ERROR_CODES.includes(errorcode)) {
+      throw new MoodleAuthError(message, errorcode);
+    }
+    throw new MoodleError(message, errorcode);
+  }
+
+  /**
    * Get site info and current user capabilities
    */
   async getSiteInfo(): Promise<MoodleSiteInfo> {
@@ -1248,7 +1319,7 @@ export class MoodleClient {
    * Get enrolled courses grouped by timeline classification
    */
   async getEnrolledCourses(
-    classification: 'inprogress' | 'past' | 'future' | 'favourites' = 'inprogress',
+    classification: 'all' | 'inprogress' | 'past' | 'future' | 'favourites' = 'inprogress',
     limit = 50,
     offset = 0
   ): Promise<{ courses: MoodleCourse[]; nextoffset: number | null }> {
@@ -1331,7 +1402,7 @@ export class MoodleClient {
     });
     return this.request(
       'core_course_search_courses',
-      { criterianame: 'search', criteriavalue: query, limitnum: limit },
+      { criterianame: 'search', criteriavalue: query, page: 0, perpage: limit },
       schema
     );
   }
@@ -1348,65 +1419,52 @@ export class MoodleClient {
   }
 
   /**
-   * Get upcoming deadlines / calendar action events.
+   * Get upcoming deadlines / calendar action events, sorted by date.
+   * Upcoming events take priority over overdue ones when `limit` is reached.
    * Primary: core_calendar_get_action_events_by_timesort
    * Fallback: core_calendar_get_calendar_upcoming_view (on invalidfunctionname/accessexception/invalidparameter)
    */
-  async getUpcomingDeadlines(options?: {
+  async getUpcomingDeadlines(options: {
     courseId?: number;
     daysAhead?: number;
     limit?: number;
     includeOverdue?: boolean;
-  }): Promise<MoodleCalendarEventsResult> {
-    const nowSec = Math.floor(Date.now() / 1000);
-    const daysAhead = options?.daysAhead ?? 30;
-    const limit = Math.max(1, Math.min(options?.limit ?? 20, 50));
-    const includeOverdue = options?.includeOverdue ?? false;
-    const timesortFrom = includeOverdue ? 0 : nowSec;
-    const timesortTo = nowSec + Math.round(daysAhead * 86400);
+  } = {}): Promise<MoodleCalendarEventsResult> {
+    const { courseId, daysAhead = 30, includeOverdue = false } = options;
+    const limit = Math.max(1, Math.min(options.limit ?? 20, MAX_ACTION_EVENTS));
+    const now = Math.floor(Date.now() / 1000);
+    const until = now + Math.round(daysAhead * 86400);
+    const eventTime = (event: MoodleCalendarEvent) => event.timesort ?? event.timestart;
+    const inCourse = (event: MoodleCalendarEvent) =>
+      courseId === undefined || (event.course?.id ?? event.courseid) === courseId;
 
-    const filterEvents = (events: MoodleCalendarEvent[]): MoodleCalendarEvent[] => {
-      return events
-        .filter(event => {
-          if (options?.courseId !== undefined) {
-            const eventCourseId = event.course?.id ?? event.courseid;
-            if (eventCourseId !== options.courseId) {
-              return false;
-            }
-          }
-          const ts = event.timesort ?? event.timestart;
-          if (!includeOverdue && ts < nowSec) {
-            return false;
-          }
-          if (ts > timesortTo) {
-            return false;
-          }
-          return true;
-        })
-        .slice(0, limit);
-    };
-
-    const primaryParams: Record<string, unknown> = {
-      timesortfrom: timesortFrom,
-      timesortto: timesortTo,
-      // Fetch extra when filtering client-side by courseId so we still fill up to `limit`
-      limitnum: options?.courseId !== undefined ? 50 : limit,
+    // Always fetch the maximum: filtering and truncation happen on our side
+    const fetchWindow = async (from: number, to: number) => {
+      const { events } = await this.request(
+        'core_calendar_get_action_events_by_timesort',
+        { timesortfrom: from, timesortto: to, limitnum: MAX_ACTION_EVENTS },
+        MoodleActionEventsByTimesortSchema
+      );
+      return { events: events.filter(inCourse), full: events.length >= MAX_ACTION_EVENTS };
     };
 
     try {
-      const result = await this.request(
-        'core_calendar_get_action_events_by_timesort',
-        primaryParams,
-        MoodleActionEventsByTimesortSchema
-      );
-      const events = options?.courseId !== undefined
-        ? filterEvents(result.events)
-        : result.events.slice(0, limit);
+      // Separate windows: Moodle returns oldest first, so a single query would let
+      // overdue events use up the page and hide what is coming next.
+      const upcoming = await fetchWindow(now, until);
+      const overdue = includeOverdue
+        ? await fetchWindow(now - OVERDUE_WINDOW_DAYS * 86400, now - 1)
+        : { events: [], full: false };
+
+      const keptUpcoming = upcoming.events.slice(0, limit);
+      const overdueSlots = limit - keptUpcoming.length;
+      const keptOverdue = overdueSlots > 0 ? overdue.events.slice(-overdueSlots) : [];
+      const events = [...keptOverdue, ...keptUpcoming];
       return {
         events,
         source: 'action_events_by_timesort',
-        firstid: result.firstid,
-        lastid: result.lastid,
+        truncated: upcoming.full || overdue.full ||
+          events.length < upcoming.events.length + overdue.events.length,
       };
     } catch (err) {
       const isFallbackError =
@@ -1416,18 +1474,20 @@ export class MoodleClient {
         throw err;
       }
 
-      const fallbackParams: Record<string, unknown> = {};
-      if (options?.courseId !== undefined) {
-        fallbackParams.courseid = options.courseId;
-      }
       const fallback = await this.request(
         'core_calendar_get_calendar_upcoming_view',
-        fallbackParams,
+        courseId !== undefined ? { courseid: courseId } : {},
         MoodleCalendarUpcomingViewSchema
       );
+      const matching = fallback.events.filter(event =>
+        inCourse(event) &&
+        eventTime(event) <= until &&
+        (includeOverdue || eventTime(event) >= now)
+      );
       return {
-        events: filterEvents(fallback.events),
+        events: matching.slice(0, limit),
         source: 'calendar_upcoming_view',
+        truncated: matching.length > limit,
       };
     }
   }

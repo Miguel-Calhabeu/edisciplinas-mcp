@@ -15,6 +15,7 @@ import {
   MoodleCourseModule,
   MoodleDownloadError,
   MoodleTimeoutError,
+  OVERDUE_WINDOW_DAYS,
 } from '../client/moodle-ws.js';
 import { sanitizeHtml, isUrlAllowed } from '../utils/sanitize.js';
 import { z } from 'zod';
@@ -116,7 +117,7 @@ function getErrorHint(code: string | undefined, isTimeout: boolean): string | un
  */
 function buildModuleContentFallback(
   mod: any,
-  redactFn: (url: string) => string,
+  resolveLink: (modname: string, content: any) => Record<string, unknown>,
   options: { includeDescriptionAndContents?: boolean } = {}
 ): Record<string, unknown> {
   const { includeDescriptionAndContents = true } = options;
@@ -128,6 +129,9 @@ function buildModuleContentFallback(
   }
 
   // Availability text (restriction info)
+  if (mod.availabilityinfo) {
+    result.availabilityInfo = boundedText(sanitizeHtml(mod.availabilityinfo));
+  }
   if (mod.availability) {
     result.availability = boundedText(String(mod.availability));
   }
@@ -142,7 +146,7 @@ function buildModuleContentFallback(
         if (c.filesize != null) entry.filesize = c.filesize;
         if (c.mimetype) entry.mimetype = c.mimetype;
         if (c.timemodified) entry.timemodified = new Date(c.timemodified * 1000).toISOString();
-        if (c.fileurl && isUrlAllowed(c.fileurl)) entry.fileurl = redactFn(c.fileurl);
+        Object.assign(entry, resolveLink(mod.modname, c));
         if (c.content) entry.content = boundedText(sanitizeHtml(c.content));
         if (c.author) entry.author = c.author;
         return entry;
@@ -181,6 +185,25 @@ export function registerTools(server: McpServer, client: MoodleClient): void {
   const safeAllowedUrl = (url: string | null | undefined): string | null => {
     if (!url || !isUrlAllowed(url)) return null;
     return safeRedactUrl(url);
+  };
+
+  /**
+   * Link of a module content entry. "url" activities exist only to point somewhere,
+   * usually outside USP (video, Drive, article), so their target is reported and flagged
+   * as external. The server never fetches it: downloads stay restricted to Moodle.
+   */
+  const resolveLink = (modname: string, content: { type?: string; fileurl?: string }): Record<string, unknown> => {
+    if (!content.fileurl) return {};
+    const allowed = safeAllowedUrl(content.fileurl);
+    if (allowed) return { fileurl: allowed };
+    if (modname !== 'url' || content.type !== 'url') return {};
+    try {
+      const { protocol } = new URL(content.fileurl);
+      if (protocol !== 'https:' && protocol !== 'http:') return {};
+    } catch {
+      return {};
+    }
+    return { fileurl: safeRedactUrl(content.fileurl), external: true };
   };
 
   /**
@@ -263,7 +286,7 @@ export function registerTools(server: McpServer, client: MoodleClient): void {
               hasForums: functionNames.includes('mod_forum_get_forums_by_courses'),
               hasGrades:
                 functionNames.includes('gradereport_user_get_grade_items') ||
-                functionNames.includes('core_grades_get_grades'),
+                functionNames.includes('gradereport_overview_get_course_grades'),
             },
           }, null, 2),
         }],
@@ -289,7 +312,7 @@ export function registerTools(server: McpServer, client: MoodleClient): void {
   }, async ({ classification, limit, offset }) => {
     try {
       const result = await client.getEnrolledCourses(
-        classification as Parameters<MoodleClient['getEnrolledCourses']>[0],
+        classification,
         limit,
         offset
       );
@@ -389,6 +412,10 @@ export function registerTools(server: McpServer, client: MoodleClient): void {
             sectionResult.summary = boundedText(sanitized);
           }
 
+          if (section.availabilityinfo) {
+            sectionResult.availabilityInfo = boundedText(sanitizeHtml(section.availabilityinfo));
+          }
+
           // Section availability (bounded)
           if (section.availability) {
             sectionResult.availability = boundedText(section.availability);
@@ -415,6 +442,14 @@ export function registerTools(server: McpServer, client: MoodleClient): void {
               modResult.description = boundedText(sanitizeHtml(mod.description));
             }
 
+            // Activity dates (opening, due, closing)
+            if (mod.dates && mod.dates.length > 0) {
+              modResult.dates = mod.dates.map(d => ({
+                label: d.label.trim(),
+                date: new Date(d.timestamp * 1000).toISOString(),
+              }));
+            }
+
             // Completion data
             if (mod.completiondata) {
               modResult.completion = {
@@ -433,8 +468,7 @@ export function registerTools(server: McpServer, client: MoodleClient): void {
                 if (c.filepath) entry.filepath = c.filepath;
                 if (c.filesize != null) entry.filesize = c.filesize;
                 if (c.mimetype) entry.mimetype = c.mimetype;
-                const safeFileUrl = safeAllowedUrl(c.fileurl);
-                if (safeFileUrl) entry.fileurl = safeFileUrl;
+                Object.assign(entry, resolveLink(mod.modname, c));
                 if (c.content) entry.content = boundedText(sanitizeHtml(c.content));
                 if (c.author) entry.author = c.author;
                 if (c.timemodified) entry.timemodified = new Date(c.timemodified * 1000).toISOString();
@@ -444,7 +478,7 @@ export function registerTools(server: McpServer, client: MoodleClient): void {
 
             // Generic content fallback for types without dedicated WS functions (non-duplicated fields only)
             if (!['page', 'resource'].includes(mod.modname)) {
-              const fallback = buildModuleContentFallback(mod, safeRedactUrl, {
+              const fallback = buildModuleContentFallback(mod, resolveLink, {
                 includeDescriptionAndContents: false,
               });
               if (Object.keys(fallback).length > 0) {
@@ -659,13 +693,11 @@ export function registerTools(server: McpServer, client: MoodleClient): void {
 
       // Step 6: Generic fallback for other module types
       if (!['page', 'resource', 'label'].includes(modname)) {
-        const fallbackSource = dedicatedModule || courseModule;
-        if (fallbackSource) {
-          const fallback = buildModuleContentFallback(fallbackSource, safeRedactUrl);
-          if (Object.keys(fallback).length > 0) {
-            content._fallback = fallback;
-            contentSources.push('generic-fallback');
-          }
+        // core_course_get_course_module omits contents and description, so merge both sources
+        const fallback = buildModuleContentFallback({ ...courseModule, ...dedicatedModule }, resolveLink);
+        if (Object.keys(fallback).length > 0) {
+          content._fallback = fallback;
+          contentSources.push('generic-fallback');
         }
       }
 
@@ -785,7 +817,7 @@ export function registerTools(server: McpServer, client: MoodleClient): void {
           err?.code === 'accessexception' ||
           err?.code === 'nopermissions'
         ) {
-          const result = await client.getEnrolledCourses('inprogress', 100, 0);
+          const result = await client.getEnrolledCourses('all', 100, 0);
           // Normalize for Unicode/diacritic-robust matching (Portuguese: Segurança = Seguranca)
           const normalizeForSearch = (s: string) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
           const normalizedQuery = normalizeForSearch(query);
@@ -835,7 +867,7 @@ export function registerTools(server: McpServer, client: MoodleClient): void {
       limit: z.number().int().min(1).max(50).default(20)
         .describe('Maximum number of deadlines to return (1-50, default 20)'),
       includeOverdue: z.boolean().default(true)
-        .describe('Include overdue deadlines (default true)'),
+        .describe(`Include deadlines overdue by up to ${OVERDUE_WINDOW_DAYS} days (default true). Upcoming ones take priority when limit is reached`),
     },
   }, async ({ courseId, daysAhead, limit, includeOverdue }) => {
     try {
@@ -879,6 +911,7 @@ export function registerTools(server: McpServer, client: MoodleClient): void {
           text: JSON.stringify({
             deadlines,
             total: deadlines.length,
+            truncated: result.truncated,
             source: result.source,
             filters: {
               courseId: courseId ?? null,
@@ -897,20 +930,36 @@ export function registerTools(server: McpServer, client: MoodleClient): void {
 
   // Tool: edisciplinas_list_assignments
   server.registerTool('edisciplinas_list_assignments', {
-    description: 'List assignments (tarefas) for a specific course or across all enrolled courses. Returns sanitized descriptions, due/cutoff dates, and redacted attachment URLs. Strictly read-only.',
+    description: 'List assignments (tarefas) for a specific course or across all enrolled courses. With courseId: every assignment, with sanitized descriptions and attachment URLs. Without it: only assignments still open, without descriptions or attachments, to keep the output small. Strictly read-only.',
     annotations: READ_ONLY_ANNOTATIONS,
     inputSchema: {
       courseId: z.number().int().positive().optional()
         .describe('Optional course ID; omit to list assignments across all enrolled courses'),
+      includeClosed: z.boolean().optional()
+        .describe('Include assignments past their due/cutoff date (default: true with courseId, false without)'),
     },
-  }, async ({ courseId }) => {
+  }, async ({ courseId, includeClosed = courseId !== undefined }) => {
     try {
       const result = await client.getAssignments(courseId ? [courseId] : undefined);
+      const courseEndDates = new Map<number, number | undefined>();
+      if (!includeClosed) {
+        const enrolled = await client.getEnrolledCourses('all', 100, 0);
+        enrolled.courses.forEach(course => courseEndDates.set(course.id, course.enddate));
+      }
 
+      const nowSec = Date.now() / 1000;
       let totalAssignments = 0;
+      let omittedClosed = 0;
       const courses = result.courses.map(course => {
-        const assignments = course.assignments.map(a => {
-          totalAssignments++;
+        const listed = course.assignments.filter(a => {
+          // Late submissions are accepted until the cutoff, when there is one.
+          // Without either date, an assignment is as open as its course.
+          const closesAt = a.cutoffdate || a.duedate || courseEndDates.get(course.id);
+          return includeClosed || !closesAt || closesAt >= nowSec;
+        });
+        totalAssignments += listed.length;
+        omittedClosed += course.assignments.length - listed.length;
+        const assignments = listed.map(a => {
           const rawAttachments = [
             ...(a.introattachments ?? []),
             ...(a.introfiles ?? []),
@@ -928,8 +977,11 @@ export function registerTools(server: McpServer, client: MoodleClient): void {
             cmid: a.cmid,
             courseId: a.course,
             name: a.name,
-            intro: a.intro ? boundedText(sanitizeHtml(a.intro)) : null,
-            activity: a.activity ? boundedText(sanitizeHtml(a.activity)) : null,
+            ...(courseId ? {
+              intro: a.intro ? boundedText(sanitizeHtml(a.intro)) : null,
+              activity: a.activity ? boundedText(sanitizeHtml(a.activity)) : null,
+              attachments,
+            } : {}),
             dueDate: a.duedate ? new Date(a.duedate * 1000).toISOString() : null,
             cutoffDate: a.cutoffdate ? new Date(a.cutoffdate * 1000).toISOString() : null,
             allowSubmissionsFrom: a.allowsubmissionsfromdate
@@ -939,7 +991,6 @@ export function registerTools(server: McpServer, client: MoodleClient): void {
             nosubmissions: toBool(a.nosubmissions),
             teamsubmission: toBool(a.teamsubmission),
             maxattempts: a.maxattempts ?? null,
-            attachments,
             sourceUrl: safeRedactUrl(`${client.getBaseUrl()}/mod/assign/view.php?id=${a.cmid}`),
           };
         });
@@ -950,7 +1001,7 @@ export function registerTools(server: McpServer, client: MoodleClient): void {
           fullname: course.fullname ?? null,
           assignments,
         };
-      });
+      }).filter(course => courseId || course.assignments.length > 0);
 
       const sourceUrl = courseId
         ? safeRedactUrl(`${client.getBaseUrl()}/mod/assign/index.php?id=${courseId}`)
@@ -962,6 +1013,7 @@ export function registerTools(server: McpServer, client: MoodleClient): void {
           text: JSON.stringify({
             courses,
             totalAssignments,
+            omittedClosed,
             sourceUrl,
           }, null, 2),
         }],

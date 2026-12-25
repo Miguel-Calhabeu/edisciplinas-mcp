@@ -9,7 +9,6 @@
  * All diagnostic output uses stderr.
  */
 
-import * as fs from 'node:fs';
 import * as readline from 'node:readline';
 import { Writable } from 'node:stream';
 import {
@@ -22,19 +21,10 @@ import {
 } from './config/loader.js';
 import { MoodleClient } from './client/moodle-ws.js';
 import { startServer } from './server.js';
+import { getPackageVersion } from './version.js';
 
 function log(msg: string) {
   process.stderr.write(msg + '\n');
-}
-
-function getPackageVersion(): string {
-  try {
-    const pkgPath = new URL('../package.json', import.meta.url);
-    const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf-8')) as { version?: string };
-    return pkg.version || '1.0.0';
-  } catch {
-    return '1.0.0';
-  }
 }
 
 function printHelp(): void {
@@ -339,10 +329,10 @@ async function validateCommand() {
       process.exit(1);
     }
 
-    // Test 2: List courses (reused by Tests 3-5)
+    // Test 2: List courses (reused by Tests 3-5). Uses 'all' so it also works between semesters
     let firstCourseId: number | undefined;
     try {
-      const courseList = await client.getEnrolledCourses('inprogress', 5, 0);
+      const courseList = await client.getEnrolledCourses('all', 5, 0);
       results.courseCount = courseList.courses.length;
       results.courseListOk = true;
       firstCourseId = courseList.courses[0]?.id;

@@ -403,7 +403,13 @@ export function loadConfig(): Config {
       }
     }
 
-    const data = JSON.parse(raw);
+    let data: unknown;
+    try {
+      data = JSON.parse(raw);
+    } catch {
+      // The native message quotes the file, which may include part of the token
+      throw new Error(`Config file is not valid JSON: ${configPath}`);
+    }
     return parseConfig(data);
   }
 

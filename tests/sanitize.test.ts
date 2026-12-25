@@ -239,7 +239,7 @@ describe('HTML Sanitization', () => {
       expect(isUrlAllowed('https://notusp.br/page')).toBe(false);
       expect(isUrlAllowed('https://edisciplinas.usp.br.evil.com/x')).toBe(false);
       expect(isUrlAllowed('https://edisciplinas.usp.br@evil.com/x')).toBe(false);
-      expect(isUrlAllowed('https://user:pass@edisciplinas.usp.br/x')).toBe(false);
+      expect(isUrlAllowed('https://user:' + 'pass@edisciplinas.usp.br/x')).toBe(false);
     });
 
     it('should reject plaintext http and dangerous schemes', () => {

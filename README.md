@@ -116,7 +116,7 @@ Verifica status da conexão e capacidades disponíveis (incluindo calendário, t
 Lista disciplinas em que você está matriculado, com filtro por período (`all`, `inprogress`, `past`, `future`, `favourites`), paginação corrigida, resumos sanitizados/limitados e indicadores de progresso quando disponíveis.
 
 ### `edisciplinas_get_course_content`
-Retorna a estrutura completa de uma disciplina: seções, módulos, atividades, arquivos e textos de disponibilidade. Suporta filtros opcionais por `sectionNumber` e `modname`, expõe `instance` dos módulos e inclui fallback genérico sem duplicação para tipos de módulo sem função WS dedicada.
+Retorna a estrutura completa de uma disciplina: seções, módulos, atividades, arquivos e textos de disponibilidade. Suporta filtros opcionais por `sectionNumber` e `modname`, inclui as datas de cada atividade (`dates`), informa o destino das atividades do tipo URL (com `external: true` quando fica fora da USP), expõe `instance` dos módulos e inclui fallback genérico sem duplicação para tipos de módulo sem função WS dedicada.
 
 ### `edisciplinas_get_activity_content`
 Retorna conteúdo detalhado de uma atividade específica:
@@ -126,16 +126,16 @@ Retorna conteúdo detalhado de uma atividade específica:
 - **Outros tipos**: fallback genérico via `core_course_get_contents`
 
 ### `edisciplinas_download_file`
-Baixa um arquivo de um recurso. Valida que a URL pertence a um endpoint `pluginfile` da origem HTTPS configurada do Moodle, restringe o destino (`destDir`) ao diretório padrão de downloads (rejeitando caminhos externos e symlinks), aplica limite de tamanho em streaming (padrão: 50MB) e deriva nome seguro automaticamente.
+Baixa um arquivo de um recurso. Valida que a URL pertence a um endpoint `pluginfile` da origem HTTPS configurada do Moodle, restringe o destino (`destDir`) ao diretório de downloads (o padrão da plataforma ou o definido em `EDISCIPLINAS_DOWNLOAD_DIR`) (rejeitando caminhos externos e symlinks), aplica limite de tamanho em streaming (padrão: 50MB) e deriva nome seguro automaticamente.
 
 ### `edisciplinas_search_courses`
 Pesquisa disciplinas por nome ou código. Tenta busca server-side primeiro; faz fallback para filtro de disciplinas matriculadas se a função não estiver disponível ou estiver restrita.
 
 ### `edisciplinas_get_upcoming_deadlines`
-Lista prazos e eventos de ação próximos (e opcionalmente atrasados) do calendário acadêmico, com filtro opcional por disciplina (`courseId`), janela de dias (`daysAhead`, padrão 14) e descrições HTML sanitizadas.
+Lista prazos e eventos de ação próximos e, opcionalmente, os atrasados há até 30 dias. Quando o limite é atingido, os próximos têm prioridade e `truncated` vem como `true`. Tem filtro opcional por disciplina (`courseId`), janela de dias (`daysAhead`, padrão 14) e descrições HTML sanitizadas.
 
 ### `edisciplinas_list_assignments`
-Lista tarefas (`mod_assign`) de uma disciplina específica ou de todas as disciplinas matriculadas, incluindo datas de entrega (`dueDate`), data limite (`cutoffDate`), descrições sanitizadas e URLs de anexos com tokens redigidos.
+Lista tarefas (`mod_assign`) com datas de entrega (`dueDate`) e data limite (`cutoffDate`). Com `courseId`, traz todas as tarefas da disciplina, com descrições sanitizadas e anexos. Sem `courseId`, traz só as tarefas ainda abertas de todas as disciplinas, sem descrições; `includeClosed` inclui as encerradas.
 
 ### `edisciplinas_list_forums`
 Lista fóruns de uma disciplina específica ou de todas as disciplinas matriculadas, destacando fóruns de avisos (`type: "news"` / `isAnnouncements: true`) e sanitizando descrições.
@@ -244,6 +244,7 @@ Ou com instalação global:
 | `EDISCIPLINAS_CONFIG` | Caminho explícito para um arquivo de configuração regular e não simbólico (substitui o padrão da plataforma) | Auto-detectado |
 | `EDISCIPLINAS_TOKEN` | Token do Moodle WS (alternativa ao arquivo de config; **visível em `ps` e inspetores de processo — use apenas em CI/headless**) | — |
 | `EDISCIPLINAS_BASE_URL` | URL base do Moodle (usado com `EDISCIPLINAS_TOKEN`) | `https://edisciplinas.usp.br` |
+| `EDISCIPLINAS_DOWNLOAD_DIR` | Caminho absoluto do diretório de downloads; `destDir` só pode apontar para dentro dele | Cache da plataforma |
 | `NODE_EXTRA_CA_CERTS` | Caminho para bundle de certificados CA (necessário em redes com inspeção TLS) | — |
 
 **Precedência**: `EDISCIPLINAS_CONFIG`, quando definido, substitui o caminho padrão; caso contrário, usa o caminho da plataforma. Se nenhum arquivo existir, usa `EDISCIPLINAS_TOKEN`/`EDISCIPLINAS_BASE_URL` ou retorna erro.
@@ -295,7 +296,7 @@ Seu ambiente pode ter inspeção TLS. Veja a seção [TLS e redes corporativas](
 
 ### O token ou meus dados pessoais ficam expostos?
 
-Não. Quando você usa o arquivo local, o token fica nele e não é impresso pelo CLI; em ambientes headless, `EDISCIPLINAS_TOKEN` é uma alternativa mais exposta. Os comandos também não exibem identidade, nomes de disciplinas ou conteúdo. As requisições autenticadas são enviadas ao Moodle configurado, e downloads são gravados apenas no diretório escolhido.
+Não. Quando você usa o arquivo local, o token fica nele e não é impresso pelo CLI; em ambientes headless, `EDISCIPLINAS_TOKEN` é uma alternativa mais exposta. Os comandos também não exibem identidade, nomes de disciplinas ou conteúdo. As requisições autenticadas são enviadas ao Moodle configurado, e downloads são gravados apenas no diretório de downloads configurado.
 
 ### Quais moodle/plataformas são suportados?
 

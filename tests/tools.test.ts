@@ -1236,6 +1236,9 @@ describe('Tool Output Sanitization', () => {
             },
           ],
         }),
+      }).mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ events: [], firstid: null, lastid: null }),
       });
 
       const res = await handler({ daysAhead: 14, limit: 20, includeOverdue: true });

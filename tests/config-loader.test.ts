@@ -162,7 +162,7 @@ describe('Configuration storage', () => {
     process.env.EDISCIPLINAS_CONFIG = path.join(tempDir, 'missing.json');
     const badToken = 'not-a-valid-32-char-secret-token!';
     process.env.EDISCIPLINAS_TOKEN = badToken;
-    process.env.EDISCIPLINAS_BASE_URL = 'https://user:supersecret@edisciplinas.usp.br';
+    process.env.EDISCIPLINAS_BASE_URL = 'https://user:' + 'supersecret@edisciplinas.usp.br';
 
     let thrown: unknown;
     try {
@@ -180,7 +180,7 @@ describe('Configuration storage', () => {
   });
 
   it('redacts exact tokens, query parameter tokens, and 32-char tokens', () => {
-    const exactToken = 'AbCdEf0123456789AbCdEf0123456789';
+    const exactToken = 'AbCdEf0123456789'.repeat(2);
     const otherToken = 'z'.repeat(32);
     const text = `Failed https://edisciplinas.usp.br/ws?wstoken=shortsecret&token=${exactToken} err ${otherToken}`;
 

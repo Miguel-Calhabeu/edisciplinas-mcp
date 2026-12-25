@@ -17,6 +17,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { MoodleClient } from './client/moodle-ws.js';
 import { loadConfig, configExists, getConfigPath, redactToken } from './config/loader.js';
 import { registerTools } from './tools/index.js';
+import { getPackageVersion } from './version.js';
 
 export async function startServer(): Promise<void> {
   // Check if config exists
@@ -43,12 +44,14 @@ export async function startServer(): Promise<void> {
     timeout: config.timeout,
     rateLimit: config.rateLimit,
     maxFileDownloadBytes: config.maxFileDownloadBytes,
+    // Set by the user, never by the agent: root that destDir is confined to
+    allowedDownloadDir: process.env.EDISCIPLINAS_DOWNLOAD_DIR || undefined,
   });
 
   // Create MCP server
   const server = new McpServer({
     name: 'edisciplinas-mcp',
-    version: '1.0.0',
+    version: getPackageVersion(),
   });
 
   // Register tools

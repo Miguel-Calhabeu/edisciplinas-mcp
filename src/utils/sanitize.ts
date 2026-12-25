@@ -18,6 +18,35 @@ const REMOVE_ELEMENTS = new Set([
   'svg', 'math', 'canvas', 'base', 'template',
 ]);
 
+// Named entities common in Portuguese course content. Case-sensitive: &Aacute; is not &aacute;
+const LATIN1_ENTITY_NAMES = (
+  'nbsp iexcl cent pound curren yen brvbar sect uml copy ordf laquo not shy reg macr ' +
+  'deg plusmn sup2 sup3 acute micro para middot cedil sup1 ordm raquo frac14 frac12 frac34 iquest ' +
+  'Agrave Aacute Acirc Atilde Auml Aring AElig Ccedil Egrave Eacute Ecirc Euml Igrave Iacute Icirc Iuml ' +
+  'ETH Ntilde Ograve Oacute Ocirc Otilde Ouml times Oslash Ugrave Uacute Ucirc Uuml Yacute THORN szlig ' +
+  'agrave aacute acirc atilde auml aring aelig ccedil egrave eacute ecirc euml igrave iacute icirc iuml ' +
+  'eth ntilde ograve oacute ocirc otilde ouml divide oslash ugrave uacute ucirc uuml yacute thorn yuml'
+).split(' ');
+const NAMED_ENTITIES = new Map<string, string>([
+  ...LATIN1_ENTITY_NAMES.map((name, i): [string, string] => [name, String.fromCharCode(160 + i)]),
+  ['nbsp', ' '], ['shy', ''],
+  ['amp', '&'], ['lt', '<'], ['gt', '>'], ['quot', '"'], ['apos', "'"],
+  ['ndash', '–'], ['mdash', '—'], ['lsquo', '‘'], ['rsquo', '’'], ['ldquo', '“'], ['rdquo', '”'],
+  ['bull', '•'], ['hellip', '…'], ['euro', '€'], ['rarr', '→'], ['larr', '←'],
+  ['le', '≤'], ['ge', '≥'], ['ne', '≠'],
+]);
+
+function decodeEntities(text: string): string {
+  return text.replace(/&(#\d+|#x[\da-f]+|[a-z][a-z\d]*);/gi, (match, entity: string) => {
+    if (!entity.startsWith('#')) {
+      return NAMED_ENTITIES.get(entity) ?? NAMED_ENTITIES.get(entity.toLowerCase()) ?? match;
+    }
+    const isHex = entity[1].toLowerCase() === 'x';
+    const code = isHex ? parseInt(entity.slice(2), 16) : parseInt(entity.slice(1), 10);
+    return code <= 0x10FFFF ? String.fromCodePoint(code) : match;
+  });
+}
+
 /**
  * Check if a URL is allowed
  */
@@ -105,33 +134,6 @@ export function sanitizeHtml(html: string): string {
 
   // Simple HTML tokenizer
   const tagPattern = /<\/?([a-zA-Z][a-zA-Z0-9]*)[^>]*\/?>/g;
-  const entityPattern = /&(amp|lt|gt|quot|apos|nbsp|#\d+|#x[\da-f]+);/gi;
-
-  // Decode HTML entities
-  function decodeEntities(text: string): string {
-    return text.replace(entityPattern, (match, entity: string) => {
-      const lower = entity.toLowerCase();
-      switch (lower) {
-        case 'amp': return '&';
-        case 'lt': return '<';
-        case 'gt': return '>';
-        case 'quot': return '"';
-        case 'apos': return "'";
-        case 'nbsp': return ' ';
-        default: {
-          if (!lower.startsWith('#')) return match;
-          const body = lower.slice(1);
-          const num = body.startsWith('x')
-            ? parseInt(body.slice(1), 16)
-            : parseInt(body, 10);
-          if (Number.isNaN(num) || num < 0 || num > 0x10FFFF) {
-            return match;
-          }
-          return String.fromCodePoint(num);
-        }
-      }
-    });
-  }
 
   function flushLine() {
     if (currentLine.trim()) {
@@ -205,7 +207,7 @@ export function sanitizeHtml(html: string): string {
 
       case 'a': {
         if (!isClosing) {
-          const href = getAttr(fullTag, 'href');
+          const href = decodeEntities(getAttr(fullTag, 'href') ?? '');
           // Push onto stack
           stack.push({ tag: 'a', href: href || undefined });
           if (href && isUrlAllowed(href)) {

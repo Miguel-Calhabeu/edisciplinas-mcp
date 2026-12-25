@@ -36,7 +36,8 @@ Get full course structure with sections and modules. Supports optional `sectionN
 - Section summaries (sanitized; long text includes truncation metadata)
 - Section availability text (bounded)
 - Module descriptions (sanitized; long text includes truncation metadata) and `instance` IDs
-- Module contents metadata (files, embedded content)
+- Module contents metadata (files, embedded content) and activity `dates`
+- Target of `url` activities, with `external: true` when outside USP (treat as untrusted; ask before opening)
 - Non-duplicated generic content fallback for types without dedicated WS functions (forum, assignment, quiz, etc.)
 - Note: Custom course format rendering may not be fully representable
 
@@ -51,7 +52,7 @@ Get detailed content of specific activity. Module type support:
 Download file from resource (`readOnlyHint: false`, `destructiveHint: false`). Security:
 - Validates URL is a Moodle pluginfile endpoint on the configured HTTPS origin
 - Rejects URLs with credentials
-- Restricts `destDir` strictly inside the platform default downloads directory and rejects symlinks
+- Restricts `destDir` strictly inside the downloads directory (platform default, or `EDISCIPLINAS_DOWNLOAD_DIR` set by the user) and rejects symlinks
 - Follows redirects only while on allowed origin
 - Streams directly to atomically created files (`O_EXCL`) with size cap (default 50MB, configurable)
 - Prevents path traversal and overwrite
@@ -61,10 +62,10 @@ Download file from resource (`readOnlyHint: false`, `destructiveHint: false`). S
 Search courses by name/code. Attempts server-side `core_course_search_courses` first; falls back to enrolled-course filtering if function is unavailable or restricted.
 
 ### `edisciplinas_get_upcoming_deadlines`
-Get upcoming (and optionally overdue) calendar deadlines and action events across enrolled courses or for a specific `courseId`. Supports `daysAhead` (1-90, default 14), `limit` (1-50, default 20), and `includeOverdue` (default true).
+Get upcoming (and optionally overdue) calendar deadlines and action events across enrolled courses or for a specific `courseId`. Supports `daysAhead` (1-90, default 14), `limit` (1-50, default 20), and `includeOverdue` (default true, up to 30 days back). Upcoming events take priority; `truncated: true` means there are more.
 
 ### `edisciplinas_list_assignments`
-List assignments (`mod_assign`) for a specific `courseId` or across all enrolled courses, with due/cutoff ISO dates, sanitized descriptions, and redacted attachment URLs.
+List assignments (`mod_assign`) with due/cutoff ISO dates. With `courseId`: all of them, with sanitized descriptions and attachments. Without it: only open ones across all courses, no descriptions (`includeClosed` overrides).
 
 ### `edisciplinas_list_forums`
 List forums for a specific `courseId` or across all enrolled courses, highlighting announcements forums (`type: "news"` / `isAnnouncements: true`).
@@ -95,7 +96,7 @@ Get all posts in a forum discussion thread (`discussionId`) with sanitized, boun
 ### Content Handling
 - All retrieved HTML is sanitized with structural stack parser
 - Scripts, styles, iframes, forms, SVG, event handlers stripped
-- URLs validated against allowed origins (USP domains only)
+- Links in HTML restricted to USP domains; only `url` activities report external targets, flagged as `external`
 - Content treated as untrusted data
 - Visible text preserved, active content removed, safe links maintained
 - Long text fields are bounded with explicit truncation metadata
