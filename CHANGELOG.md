@@ -23,6 +23,7 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 - `search_courses` nunca usava a busca do servidor, por enviar um parâmetro inválido, e o fallback ignorava disciplinas fora do período atual
 - `download_file` salvava mensagens de erro e páginas do Moodle como se fossem o arquivo
 - `get_activity_content` perdia o conteúdo de atividades sem função dedicada
+- `get_activity_content` não trazia o texto de páginas nem a descrição de arquivos, porque o Moodle envia `legacyfileslast` nulo
 - Entidades HTML como `&ccedil;` e `&#231;` não eram decodificadas
 - `validate` não testava nada entre semestres, sem disciplinas em andamento
 - Retry, limite de requisições concorrentes e paginação (por @NicolasRisso, #2)

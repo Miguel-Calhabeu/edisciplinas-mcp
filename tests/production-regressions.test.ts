@@ -139,6 +139,27 @@ describe('course content', () => {
     const out = await run('edisciplinas_get_activity_content', { courseId: 1, cmid: 7 });
     expect(out._fallback.contents[0].fileurl).toBe('https://youtu.be/abc');
   });
+
+  // Production sends legacyfileslast: null, which failed validation for the whole course
+  it('returns the page text when legacyfileslast is null', async () => {
+    const courseModule = { id: 7, name: 'Programa', modname: 'page', instance: 1, contextid: 1, modicon: '', modplural: '' };
+    mockFetch.mockImplementation(async (_url: string, init: any) => {
+      const fn = new URLSearchParams(init.body).get('wsfunction');
+      if (fn === 'mod_page_get_pages_by_courses') {
+        return json({ pages: [{ id: 1, coursemodule: 7, course: 1, name: 'Programa', content: '<p>Ementa</p>', legacyfiles: 0, legacyfileslast: null }] });
+      }
+      if (fn === 'core_course_get_contents') return json([{ id: 1, section: 0, modules: [courseModule] }]);
+      return json({ errorcode: 'accessexception', message: 'no' });
+    });
+    const result = await run('edisciplinas_get_activity_content', { courseId: 1, cmid: 7 });
+    expect(JSON.stringify(result)).toContain('Ementa');
+    expect(result.partialContent).toBeUndefined();
+  });
+
+  it('accepts resources whose legacyfileslast is null', async () => {
+    mockFetch.mockResolvedValueOnce(json({ resources: [{ id: 1, coursemodule: 7, course: 1, name: 'Slides', legacyfiles: 0, legacyfileslast: null }] }));
+    await expect(client.getResourcesByCourses([1])).resolves.toMatchObject({ resources: [{ coursemodule: 7 }] });
+  });
 });
 
 describe('downloads', () => {
